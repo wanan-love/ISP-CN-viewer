@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>资费提醒订阅 · 资费观察</title>
+  <meta name="description" content="订阅中国移动、中国电信、中国联通、中国广电资费上架、下架与修改提醒，按运营商和地区精准推送。" />
+  <meta name="theme-color" content="#fbfbfd" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html"><span class="brand-mark"></span>资费观察</a>
+      <nav class="nav-links">
+        <a class="nav-link" data-page="home" href="./index.html"><span class="nav-long">资费查询</span><span class="nav-short">查询</span></a>
+        <a class="nav-link" data-page="timeline" href="./timeline.html"><span class="nav-long">变动时间轴</span><span class="nav-short">时间轴</span></a>
+        <a class="nav-link" data-page="subscribe" href="./subscribe.html"><span class="nav-long">资费提醒</span><span class="nav-short">提醒</span></a>
+        <span class="nav-source"><span class="status-dot"></span>每日自动同步</span>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="subscribe-hero">
+      <div class="container">
+        <div class="eyebrow">WxPusher 微信提醒</div>
+        <h1>只在 <em>有变化</em> 时打扰你。</h1>
+        <p>选择你关心的运营商、地区和变动类型。每天采集完成后，如果出现匹配的新上架、下架或资费调整，会通过微信推送一条汇总提醒。</p>
+      </div>
+    </section>
+
+    <section class="subscribe-wrap">
+      <div class="container">
+        <div class="subscribe-layout">
+          <div class="wizard" id="wizard">
+            <div class="wizard-card">
+              <div class="wizard-progress" id="wizardProgress">
+                <div class="wizard-step active" data-step="1"><span class="num">1</span><span class="step-long">选择运营商</span><span class="step-short">运营商</span></div>
+                <div class="wizard-step" data-step="2"><span class="num">2</span><span class="step-long">选择地区</span><span class="step-short">地区</span></div>
+                <div class="wizard-step" data-step="3"><span class="num">3</span><span class="step-long">选择变动</span><span class="step-short">变动</span></div>
+                <div class="wizard-step" data-step="4"><span class="num">4</span><span class="step-long">扫码订阅</span><span class="step-short">扫码</span></div>
+              </div>
+              <div id="wizardBody">
+                <div class="wizard-section">
+                  <h2>正在准备订阅选项…</h2>
+                  <p>请稍候。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="subscribe-info" style="grid-template-columns:repeat(3,1fr)">
+            <div class="info-card" style="padding-right:16px">
+              <h3>① 选择范围</h3>
+              <p>运营商、全国或具体省份、关心的变动类型，都可以多选。范围越窄，提醒越精准。</p>
+            </div>
+            <div class="info-card" style="padding-right:16px">
+              <h3>② 微信扫码</h3>
+              <p>用微信扫描二维码，关注 WxPusher 服务号即可完成绑定。无需注册账号，也不会索取手机号。</p>
+            </div>
+            <div class="info-card" style="padding-right:16px">
+              <h3>③ 按需推送</h3>
+              <p>只有匹配你选择范围的资费变动才会推送，每天最多一条汇总，不发送营销内容。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <p><strong>资费观察</strong> · 推送服务由 WxPusher 提供，订阅关系与扫码绑定记录保存在 Cloudflare Workers。可随时重新扫码调整订阅范围。</p>
+        <p style="margin-top:8px">我们不会保存你的手机号、微信昵称等个人信息，仅保存 WxPusher 推送所需的 uid。</p>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html"><span class="nav-long">资费查询</span><span class="nav-short">查询</span></a>
+        <a href="./timeline.html"><span class="nav-long">变动时间轴</span><span class="nav-short">时间轴</span></a>
+        <a href="https://wxpusher.zjiecode.com/docs/" target="_blank" rel="noopener">WxPusher</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./config.js"></script>
+  <script src="./js/common.js"></script>
+  <script src="./js/subscribe.js"></script>
+</body>
+</html>

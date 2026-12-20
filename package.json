@@ -1,0 +1,30 @@
+{
+  "name": "isp-cn-view",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "中国四大运营商资费公示聚合：资费查询、变动时间轴与 WxPusher 订阅提醒",
+  "scripts": {
+    "collect": "node scripts/collect.mjs",
+    "collect:cmcc": "node scripts/collect.mjs --carriers=cmcc",
+    "collect:ctcc": "node scripts/collect.mjs --carriers=ctcc",
+    "collect:cucc": "node scripts/collect.mjs --carriers=cucc",
+    "collect:cbn": "node scripts/collect.mjs --carriers=cbn",
+    "notify": "node scripts/notify-worker.mjs",
+    "build": "node scripts/build.mjs",
+    "dev": "serve public -l 4173",
+    "worker:dev": "cd worker && wrangler dev",
+    "worker:deploy": "cd worker && wrangler deploy",
+    "typecheck": "tsc -p worker/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "playwright": "^1.49.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "serve": "^14.2.4",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.53.0"
+  }
+}

@@ -1,0 +1,4 @@
+# Copy to worker/.dev.vars for local `wrangler dev`
+WXPUSHER_APP_TOKEN=AT_xxxxxxxx
+ADMIN_SECRET=change-me-to-a-long-random-string
+WXPUSHER_CALLBACK_TOKEN=optional-callback-token

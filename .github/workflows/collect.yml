@@ -1,0 +1,172 @@
+name: Collect tariff data & deploy site
+
+on:
+  schedule:
+    # 02:17 China Standard Time (UTC+8) every day
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+    inputs:
+      carrier:
+        description: 'Collect only this carrier (all = all four)'
+        required: false
+        default: all
+        type: choice
+        options: [all, cmcc, ctcc, cucc, cbn]
+      provinces:
+        description: 'Comma-separated province names/codes (blank = all)'
+        required: false
+        default: ''
+      baseline:
+        description: 'Treat as baseline (no change events)'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: collect-tariffs
+  cancel-in-progress: false
+
+env:
+  # Public site URL used in WxPusher messages / deep links.
+  # Set repository variable SITE_URL to override the GitHub Pages fallback.
+  SITE_URL: ${{ vars.SITE_URL || format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
+
+jobs:
+  prepare:
+    name: Prepare carrier matrix
+    runs-on: ubuntu-latest
+    outputs:
+      carriers: ${{ steps.matrix.outputs.carriers }}
+    steps:
+      - id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.carrier }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT" ] && [ "$INPUT" != "all" ]; then
+            carriers="[\"$INPUT\"]"
+          else
+            carriers='["cmcc","ctcc","cucc","cbn"]'
+          fi
+          echo "carriers=$carriers" >> "$GITHUB_OUTPUT"
+          echo "Matrix carriers: $carriers"
+
+  collect:
+    name: Collect ${{ matrix.carrier }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        carrier: ${{ fromJSON(needs.prepare.outputs.carriers) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Xvfb (only needed for CTCC browser)
+        if: matrix.carrier == 'ctcc'
+        run: |
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          fi
+      - name: Collect tariff data
+        env:
+          PROVINCES: ${{ inputs.provinces }}
+        run: |
+          mkdir -p tmp/results
+          extra=()
+          if [ -n "$PROVINCES" ]; then
+            echo "restricting provinces: $PROVINCES"
+            extra+=(--provinces="$PROVINCES")
+          else
+            echo "collecting all provinces"
+          fi
+          if [ "${{ matrix.carrier }}" = "ctcc" ]; then
+            xvfb-run -a node scripts/collect.mjs --carriers=ctcc "${extra[@]}" --skip-build --out=tmp/results/result-{carrier}.json
+          else
+            node scripts/collect.mjs --carriers=${{ matrix.carrier }} "${extra[@]}" --skip-build --out=tmp/results/result-{carrier}.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.carrier }}
+          path: tmp/results/result-${{ matrix.carrier }}.json
+          if-no-files-found: warn
+          retention-days: 2
+
+  merge:
+    name: Build data, commit & upload site
+    needs: collect
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: tmp/results
+          merge-multiple: true
+      - name: Build static data
+        env:
+          PROVINCES: ${{ inputs.provinces }}
+          BASELINE: ${{ inputs.baseline }}
+        run: node scripts/build-from-files.mjs tmp/results
+      - name: Notify WxPusher subscribers
+        continue-on-error: true
+        env:
+          SUBSCRIBE_API_URL: ${{ vars.SUBSCRIBE_API_URL }}
+          SUBSCRIBE_API_SECRET: ${{ secrets.SUBSCRIBE_API_SECRET }}
+        run: node scripts/notify-worker.mjs
+      - name: Commit updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data
+          if git diff --cached --quiet; then
+            echo "No data changes to commit"
+          else
+            git commit -m "chore(data): tariff sync $(TZ=Asia/Shanghai date +%F)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: public
+          retention-days: 1
+
+  deploy:
+    name: Deploy GitHub Pages
+    needs: merge
+    if: ${{ needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: public
+      - uses: actions/configure-pages@v5
+        continue-on-error: true
+      - uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true

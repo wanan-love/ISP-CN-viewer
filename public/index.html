@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>资费观察 · 四大运营商资费查询</title>
+  <meta name="description" content="中国移动、中国电信、中国联通、中国广电资费公示聚合：全国与各省资费查询、下架历史留存、变动时间轴与订阅提醒。" />
+  <meta name="theme-color" content="#fbfbfd" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html"><span class="brand-mark"></span>资费观察</a>
+      <nav class="nav-links">
+        <a class="nav-link" data-page="home" href="./index.html"><span class="nav-long">资费查询</span><span class="nav-short">查询</span></a>
+        <a class="nav-link" data-page="timeline" href="./timeline.html"><span class="nav-long">变动时间轴</span><span class="nav-short">时间轴</span></a>
+        <a class="nav-link" data-page="subscribe" href="./subscribe.html"><span class="nav-long">资费提醒</span><span class="nav-short">提醒</span></a>
+        <span class="nav-source"><span class="status-dot"></span>每日自动同步</span>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-aurora" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <div class="eyebrow">移动 · 电信 · 联通 · 广电</div>
+        <h1>资费，<em>一目了然。</em></h1>
+        <p class="hero-sub">四大运营商全国与各省资费公示，一处浏览。在售与历史资费完整留存，变动有迹可循。</p>
+        <div class="hero-stats four">
+          <div class="hero-stat">
+            <div class="hero-stat-num" data-stat="total">—</div>
+            <div class="hero-stat-label">收录资费</div>
+            <div class="hero-stat-note">含历史归档</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-num" data-stat="active">—</div>
+            <div class="hero-stat-label">在售资费</div>
+            <div class="hero-stat-note">当前可办理</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-num" data-stat="archived">—</div>
+            <div class="hero-stat-label">历史归档</div>
+            <div class="hero-stat-note">已下架留存</div>
+          </div>
+          <div class="hero-stat">
+            <div class="hero-stat-num" data-stat="regions">—</div>
+            <div class="hero-stat-label">覆盖地区</div>
+            <div class="hero-stat-note">全国 + 31 省</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="browser">
+      <div class="container">
+        <div class="controls-wrap" id="controls">
+          <div class="controls-top">
+            <div class="segmented scope-seg" id="carrierSeg" role="tablist" aria-label="运营商">
+              <button class="seg-btn active" data-carrier="cmcc" role="tab">中国移动 <span class="count" data-count="cmcc"></span></button>
+              <button class="seg-btn" data-carrier="ctcc" role="tab">中国电信 <span class="count" data-count="ctcc"></span></button>
+              <button class="seg-btn" data-carrier="cucc" role="tab">中国联通 <span class="count" data-count="cucc"></span></button>
+              <button class="seg-btn" data-carrier="cbn" role="tab">中国广电 <span class="count" data-count="cbn"></span></button>
+            </div>
+            <label class="filter-pill region-control">
+              <span class="region-group-label">地区</span>
+              <select id="regionSelect" aria-label="选择地区"></select>
+            </label>
+            <label class="search">
+              <span class="icon-search" aria-hidden="true"></span>
+              <input id="searchInput" type="search" placeholder="搜索资费名称、方案编号…" autocomplete="off" />
+            </label>
+          </div>
+          <div class="filters">
+            <label class="filter-pill">
+              <span>类型</span>
+              <select id="categorySelect"><option value="all">全部</option></select>
+            </label>
+            <label class="filter-pill">
+              <span>状态</span>
+              <select id="statusSelect">
+                <option value="all">全部</option>
+                <option value="active">在售</option>
+                <option value="archived">已下架</option>
+              </select>
+            </label>
+            <label class="filter-pill">
+              <span>用户</span>
+              <select id="subcategorySelect"><option value="all">全部</option></select>
+            </label>
+            <label class="filter-pill">
+              <span>价格</span>
+              <select id="priceSelect">
+                <option value="all">全部</option>
+                <option value="0-20">20 元以下</option>
+                <option value="20-50">20–50 元</option>
+                <option value="50-100">50–100 元</option>
+                <option value="100-99999">100 元以上</option>
+              </select>
+            </label>
+            <label class="filter-pill">
+              <span>排序</span>
+              <select id="sortSelect">
+                <option value="default">默认</option>
+                <option value="newest">最新上架</option>
+                <option value="price-asc">价格从低到高</option>
+                <option value="price-desc">价格从高到低</option>
+                <option value="name">名称排序</option>
+              </select>
+            </label>
+            <div class="result-meta">
+              <span>共 <strong id="resultCount">—</strong> 条</span>
+              <button class="reset-btn" id="resetBtn">重置筛选</button>
+            </div>
+          </div>
+          <div class="list-summary">
+            <span>共 <strong id="resultCountMobile">—</strong> 条资费</span>
+            <button class="list-reset" id="resetBtnMobile">重置筛选</button>
+          </div>
+        </div>
+
+        <div class="cards" id="cards"></div>
+        <div class="empty hidden" id="empty">
+          <div class="empty-icon">⌕</div>
+          <h3>没有找到匹配的资费</h3>
+          <p>试试更换地区、清空搜索词或调整筛选条件。</p>
+        </div>
+        <button class="load-more hidden" id="loadMore">加载更多</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <p><strong>资费观察</strong> · 聚合中国移动、中国电信、中国联通、中国广电公开资费公示信息。数据每日自动采集，历史资费会保留，不因运营商下架而丢失。</p>
+        <p style="margin-top:8px">资费准确性、完整性与最终解释权归各运营商所有；办理业务请以运营商官方渠道为准。</p>
+      </div>
+      <div class="footer-links">
+        <a href="./timeline.html"><span class="nav-long">变动时间轴</span><span class="nav-short">时间轴</span></a>
+        <a href="./subscribe.html">订阅提醒</a>
+        <a href="./data/manifest.json">数据接口</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="sheet-overlay" id="sheetOverlay"></div>
+  <aside class="sheet" id="detailSheet" aria-hidden="true">
+    <div class="sheet-head">
+      <span class="sheet-head-label">资费详情</span>
+      <button class="sheet-close" id="detailClose" aria-label="关闭">×</button>
+    </div>
+    <div class="sheet-body" id="detailBody"></div>
+  </aside>
+
+  <script src="./config.js"></script>
+  <script src="./js/common.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

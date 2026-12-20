@@ -1,0 +1,8 @@
+node_modules/
+tmp/
+.wrangler/
+worker/.wrangler/
+worker/.dev.vars
+.dev.vars
+*.log
+.DS_Store

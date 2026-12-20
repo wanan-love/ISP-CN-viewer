@@ -1,0 +1,394 @@
+/**
+ * Cloudflare Worker: WxPusher subscription & notification API.
+ *
+ * Bindings:
+ *   SUBS  KV namespace
+ *
+ * Secrets / vars:
+ *   WXPUSHER_APP_TOKEN      WxPusher 应用 appToken
+ *   ADMIN_SECRET            shared secret for /api/notify and /api/admin/*
+ *   SITE_ORIGIN             allowed CORS origin (e.g. https://tariff.example.com)
+ *   PUBLIC_SITE_URL         public website URL used in messages
+ *   WXPUSHER_CALLBACK_TOKEN optional ?token=... guard for the callback URL
+ */
+
+export interface Env {
+  SUBS: KVNamespace;
+  WXPUSHER_APP_TOKEN?: string;
+  ADMIN_SECRET?: string;
+  SITE_ORIGIN?: string;
+  PUBLIC_SITE_URL?: string;
+  WXPUSHER_CALLBACK_TOKEN?: string;
+}
+
+interface Selection {
+  carriers: string[];
+  regions: string[];
+  kinds: string[];
+}
+
+interface SubscriptionRecord {
+  token: string;
+  createdAt: string;
+  selections: Selection;
+  status: 'pending' | 'bound';
+  uid?: string;
+  boundAt?: string;
+}
+
+interface UserRecord {
+  uid: string;
+  subscriptions: Array<{ token: string; selections: Selection; createdAt: string }>;
+  updatedAt: string;
+}
+
+interface ChangeEvent {
+  eid: string;
+  carrier: string;
+  carrierName: string;
+  region: string;
+  regionName: string;
+  kind: 'add' | 'del' | 'edit';
+  id: string;
+  name: string;
+  category?: string;
+  priceText?: string;
+  url?: string;
+}
+
+const CARRIER_NAMES: Record<string, string> = {
+  cmcc: '中国移动', ctcc: '中国电信', cucc: '中国联通', cbn: '中国广电',
+};
+const KIND_LABELS: Record<string, string> = { add: '新上架', del: '已下架', edit: '信息变更' };
+const VALID_CARRIERS = new Set(['cmcc', 'ctcc', 'cucc', 'cbn']);
+const VALID_KINDS = new Set(['add', 'del', 'edit']);
+
+function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  });
+}
+
+function corsHeaders(env: Env): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': env.SITE_ORIGIN || '*',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,x-api-secret',
+    'Access-Control-Max-Age': '86400',
+  };
+}
+
+function withCors(response: Response, env: Env): Response {
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(corsHeaders(env))) headers.set(key, value);
+  return new Response(response.body, { status: response.status, headers });
+}
+
+function randomToken(bytes = 18): string {
+  const buffer = new Uint8Array(bytes);
+  crypto.getRandomValues(buffer);
+  return [...buffer].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function normalizeSelections(input: any): Selection | { error: string } {
+  if (!input || typeof input !== 'object') return { error: '缺少订阅选项' };
+  const carriers: string[] = Array.isArray(input.carriers) ? [...new Set<string>(input.carriers.filter((x: string) => VALID_CARRIERS.has(x)))] : [];
+  const regions: string[] = Array.isArray(input.regions) ? [...new Set<string>(input.regions.filter((x: string) => typeof x === 'string' && (x === '*' || x === 'national' || /^\d{6}$/.test(x))))] : [];
+  const kinds: string[] = Array.isArray(input.kinds) ? [...new Set<string>(input.kinds.filter((x: string) => VALID_KINDS.has(x)))] : [];
+  if (!carriers.length) return { error: '请至少选择一家运营商' };
+  if (!regions.length) return { error: '请至少选择一个地区' };
+  if (!kinds.length) return { error: '请至少选择一种变动类型' };
+  return { carriers, regions, kinds };
+}
+
+async function readJson<T>(request: Request): Promise<T | null> {
+  try { return (await request.json()) as T; } catch { return null; }
+}
+
+async function constantTimeEqual(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const left = enc.encode(a);
+  const right = enc.encode(b);
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left[i] ^ right[i];
+  return diff === 0;
+}
+
+async function checkAdmin(request: Request, env: Env): Promise<boolean> {
+  if (!env.ADMIN_SECRET) return false;
+  const header = request.headers.get('x-api-secret') || (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!header) return false;
+  return constantTimeEqual(header, env.ADMIN_SECRET);
+}
+
+async function createWxPusherQr(env: Env, token: string): Promise<any> {
+  if (!env.WXPUSHER_APP_TOKEN) throw new Error('Worker 未配置 WXPUSHER_APP_TOKEN');
+  const res = await fetch('https://wxpusher.zjiecode.com/api/fun/create/qrcode', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      appToken: env.WXPUSHER_APP_TOKEN,
+      extra: token,
+      validTime: 2592000,
+    }),
+  });
+  const data: any = await res.json();
+  if (!res.ok || data.code !== 1000) {
+    throw new Error(data?.msg || `WxPusher 返回 HTTP ${res.status}`);
+  }
+  return data.data || {};
+}
+
+async function sendWxMessage(env: Env, uids: string[], content: string, summary: string, url: string): Promise<any> {
+  const res = await fetch('https://wxpusher.zjiecode.com/api/send/message', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      appToken: env.WXPUSHER_APP_TOKEN,
+      content,
+      summary,
+      contentType: 1,
+      uids,
+      url,
+      verifyPayType: 0,
+    }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.msg || `HTTP ${res.status}`);
+  if (data.code !== 1000) throw new Error(data.msg || `code=${data.code}`);
+  return data;
+}
+
+async function listAllUsers(env: Env): Promise<UserRecord[]> {
+  const users: UserRecord[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const result = await env.SUBS.list({ prefix: 'user:', limit: 1000, cursor });
+    for (const key of result.keys) {
+      const record = await env.SUBS.get<UserRecord>(key.name, 'json');
+      if (record) users.push(record);
+    }
+    if (result.list_complete) break;
+    cursor = result.cursor;
+  }
+  return users;
+}
+
+function matchEvents(user: UserRecord, events: ChangeEvent[]): ChangeEvent[] {
+  const matched = new Map<string, ChangeEvent>();
+  for (const sub of user.subscriptions) {
+    const { carriers, regions, kinds } = sub.selections;
+    for (const event of events) {
+      if (!carriers.includes(event.carrier)) continue;
+      if (!kinds.includes(event.kind)) continue;
+      const regionMatch = regions.includes('*') || regions.includes(event.region);
+      if (!regionMatch) continue;
+      matched.set(event.eid, event);
+    }
+  }
+  return [...matched.values()];
+}
+
+function buildDigest(events: ChangeEvent[], env: Env): { content: string; summary: string; url: string } {
+  const date = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const lines: string[] = [`【资费观察】${date} 资费变动提醒`, ''];
+  const groups = new Map<string, ChangeEvent[]>();
+  for (const event of events.slice(0, 40)) {
+    const key = `${event.carrier}|${event.region}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(event);
+  }
+  for (const list of groups.values()) {
+    const first = list[0];
+    lines.push(`${first.carrierName} · ${first.regionName}`);
+    for (const event of list) {
+      const sign = event.kind === 'add' ? '+' : event.kind === 'del' ? '−' : '·';
+      lines.push(`${sign} ${KIND_LABELS[event.kind] || event.kind}｜${event.name}${event.priceText ? `｜${event.priceText}` : ''}`);
+    }
+    lines.push('');
+  }
+  if (events.length > 40) lines.push(`…… 共 ${events.length} 条变动，请打开时间轴查看全部。`);
+  const site = (env.PUBLIC_SITE_URL || '').replace(/\/$/, '');
+  lines.push(site ? `查看时间轴：${site}/timeline.html` : '请打开资费观察网站查看完整时间轴。');
+  const content = lines.join('\n');
+  return {
+    content,
+    summary: `资费变动提醒：${events.length} 条更新`,
+    url: site ? `${site}/timeline.html` : '',
+  };
+}
+
+async function handleCreateSubscription(request: Request, env: Env): Promise<Response> {
+  const body = await readJson<any>(request);
+  const selections = normalizeSelections(body?.selections);
+  if ('error' in selections) return json({ ok: false, error: selections.error }, 400);
+  if (!env.WXPUSHER_APP_TOKEN) return json({ ok: false, error: '订阅服务尚未配置 WxPusher AppToken' }, 503);
+
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const minute = Math.floor(Date.now() / 60000);
+  const rateKey = `rate:${ip}:${minute}`;
+  const current = Number((await env.SUBS.get(rateKey)) || 0);
+  if (current >= 12) return json({ ok: false, error: '操作太频繁，请稍后再试' }, 429);
+  await env.SUBS.put(rateKey, String(current + 1), { expirationTtl: 120 });
+
+  const token = `sub_${randomToken(18)}`;
+  const record: SubscriptionRecord = {
+    token,
+    createdAt: new Date().toISOString(),
+    selections,
+    status: 'pending',
+  };
+  await env.SUBS.put(`sub:${token}`, JSON.stringify(record), { expirationTtl: 2592000 });
+
+  try {
+    const qr = await createWxPusherQr(env, token);
+    return json({
+      ok: true,
+      token,
+      link: qr.link || qr.url || '',
+      qrUrl: qr.url || '',
+      shortUrl: qr.shortUrl || '',
+      expiresAt: new Date(Date.now() + 2592000 * 1000).toISOString(),
+    });
+  } catch (error) {
+    await env.SUBS.delete(`sub:${token}`);
+    return json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 502);
+  }
+}
+
+async function handleCallback(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (env.WXPUSHER_CALLBACK_TOKEN && url.searchParams.get('token') !== env.WXPUSHER_CALLBACK_TOKEN) {
+    return json({ code: 1002, msg: 'invalid callback token' }, 403);
+  }
+  const body: any = await readJson(request);
+  if (!body || body.action !== 'app_subscribe') return json({ code: 1000, msg: 'ignored' });
+  const uid = body.data?.uid;
+  const extra = body.data?.extra;
+  if (!uid || !extra) return json({ code: 1000, msg: 'missing uid or extra' });
+
+  const sub = await env.SUBS.get<SubscriptionRecord>(`sub:${extra}`, 'json');
+  if (!sub) return json({ code: 1000, msg: 'subscription token expired' });
+
+  const updated: SubscriptionRecord = { ...sub, status: 'bound', uid, boundAt: new Date().toISOString() };
+  await env.SUBS.put(`sub:${extra}`, JSON.stringify(updated), { expirationTtl: 2592000 });
+
+  const userKey = `user:${uid}`;
+  const user: UserRecord = (await env.SUBS.get<UserRecord>(userKey, 'json')) || { uid, subscriptions: [], updatedAt: '' };
+  if (!user.subscriptions.some((item) => item.token === extra)) {
+    user.subscriptions.push({ token: extra, selections: sub.selections, createdAt: sub.createdAt });
+  }
+  user.updatedAt = new Date().toISOString();
+  await env.SUBS.put(userKey, JSON.stringify(user));
+  return json({ code: 1000, msg: 'success' });
+}
+
+async function handleNotify(request: Request, env: Env): Promise<Response> {
+  if (!(await checkAdmin(request, env))) return json({ ok: false, error: 'unauthorized' }, 401);
+  if (!env.WXPUSHER_APP_TOKEN) return json({ ok: false, error: 'WXPUSHER_APP_TOKEN 未配置' }, 503);
+  const body = await readJson<any>(request);
+  const events: ChangeEvent[] = Array.isArray(body?.events) ? body.events.filter((e: ChangeEvent) => e && e.carrier && e.kind && e.name) : [];
+  if (!events.length) return json({ ok: true, skipped: '没有变动' });
+
+  const users = await listAllUsers(env);
+  const groups = new Map<string, { uids: string[]; events: ChangeEvent[] }>();
+  let matchedUsers = 0;
+  for (const user of users) {
+    const matched = matchEvents(user, events);
+    if (!matched.length) continue;
+    matchedUsers++;
+    const signature = matched.map((event) => event.eid).sort().join('|');
+    if (!groups.has(signature)) groups.set(signature, { uids: [], events: matched });
+    groups.get(signature)!.uids.push(user.uid);
+  }
+
+  let sent = 0;
+  let failed = 0;
+  const results: any[] = [];
+  for (const group of groups.values()) {
+    const digest = buildDigest(group.events, env);
+    for (let i = 0; i < group.uids.length; i += 2000) {
+      const uids = group.uids.slice(i, i + 2000);
+      try {
+        const result = await sendWxMessage(env, uids, digest.content, digest.summary, digest.url);
+        sent += uids.length;
+        results.push({ uids: uids.length, code: result.code, msg: result.msg });
+      } catch (error) {
+        failed += uids.length;
+        results.push({ uids: uids.length, error: error instanceof Error ? error.message : String(error) });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+
+  const last = {
+    at: new Date().toISOString(),
+    events: events.length,
+    users: users.length,
+    matchedUsers,
+    groups: groups.size,
+    sent,
+    failed,
+  };
+  await env.SUBS.put('push:last', JSON.stringify(last));
+  return json({ ok: true, ...last, results: results.slice(0, 20) });
+}
+
+async function handleStats(request: Request, env: Env): Promise<Response> {
+  if (!(await checkAdmin(request, env))) return json({ ok: false, error: 'unauthorized' }, 401);
+  let users = 0;
+  let subs = 0;
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const result = await env.SUBS.list({ prefix: 'user:', limit: 1000, cursor });
+    users += result.keys.length;
+    for (const key of result.keys) {
+      const user = await env.SUBS.get<UserRecord>(key.name, 'json');
+      subs += user?.subscriptions.length || 0;
+    }
+    if (result.list_complete) break;
+    cursor = result.cursor;
+  }
+  const last = await env.SUBS.get('push:last', 'json');
+  return json({ ok: true, users, subscriptions: subs, lastPush: last });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(env) });
+
+    try {
+      if (url.pathname === '/api/health') return withCors(json({ ok: true, time: new Date().toISOString() }), env);
+      if (url.pathname === '/api/public-config') {
+        return withCors(json({ ok: true, subscribeEnabled: !!env.WXPUSHER_APP_TOKEN, siteUrl: env.PUBLIC_SITE_URL || '' }), env);
+      }
+      if (url.pathname === '/api/subscriptions' && request.method === 'POST') {
+        return withCors(await handleCreateSubscription(request, env), env);
+      }
+      const subMatch = url.pathname.match(/^\/api\/subscriptions\/(sub_[a-f0-9]+)$/);
+      if (subMatch && request.method === 'GET') {
+        const sub = await env.SUBS.get<SubscriptionRecord>(`sub:${subMatch[1]}`, 'json');
+        return withCors(json({ ok: true, status: sub?.status || 'expired', bound: sub?.status === 'bound' }), env);
+      }
+      if (url.pathname === '/api/wxpusher/callback' && request.method === 'POST') {
+        return await handleCallback(request, env);
+      }
+      if (url.pathname === '/api/notify' && request.method === 'POST') {
+        return await handleNotify(request, env);
+      }
+      if (url.pathname === '/api/admin/stats' && request.method === 'GET') {
+        return json(await handleStats(request, env));
+      }
+      return json({ ok: false, error: 'not found' }, 404);
+    } catch (error) {
+      return withCors(json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500), env);
+    }
+  },
+};

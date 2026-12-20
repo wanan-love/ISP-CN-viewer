@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>资费变动时间轴 · 资费观察</title>
+  <meta name="description" content="按时间顺序查看四大运营商资费上架、下架与信息修改记录，支持变更前后版本对比。" />
+  <meta name="theme-color" content="#fbfbfd" />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html"><span class="brand-mark"></span>资费观察</a>
+      <nav class="nav-links">
+        <a class="nav-link" data-page="home" href="./index.html"><span class="nav-long">资费查询</span><span class="nav-short">查询</span></a>
+        <a class="nav-link" data-page="timeline" href="./timeline.html"><span class="nav-long">变动时间轴</span><span class="nav-short">时间轴</span></a>
+        <a class="nav-link" data-page="subscribe" href="./subscribe.html"><span class="nav-long">资费提醒</span><span class="nav-short">提醒</span></a>
+        <span class="nav-source"><span class="status-dot"></span>每日自动同步</span>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="tl-hero">
+      <div class="hero-aurora" aria-hidden="true"></div>
+      <div class="container">
+        <div class="eyebrow">历史不会被删除</div>
+        <h1>资费变动，<br />皆有迹可循。</h1>
+        <p>新上架、下架、资费调整，每一次变化都留档。点开任意一条记录，查看变更前后的完整对照。</p>
+        <div class="tl-filters">
+          <label class="tl-select">运营商
+            <select id="tlCarrier">
+              <option value="all">全部</option>
+              <option value="cmcc">中国移动</option>
+              <option value="ctcc">中国电信</option>
+              <option value="cucc">中国联通</option>
+              <option value="cbn">中国广电</option>
+            </select>
+          </label>
+          <label class="tl-select">地区
+            <select id="tlRegion"><option value="all">全部</option></select>
+          </label>
+          <label class="tl-select">变动
+            <select id="tlKind">
+              <option value="all">全部</option>
+              <option value="add">新上架</option>
+              <option value="del">已下架</option>
+              <option value="edit">信息修改</option>
+            </select>
+          </label>
+          <span class="tl-stats" id="tlStats"></span>
+        </div>
+        <div class="tl-years" id="monthChips"></div>
+      </div>
+    </section>
+
+    <section class="timeline">
+      <div class="container">
+        <div class="tl-loading" id="tlLoading">正在读取历史记录…</div>
+        <div id="timelineList"></div>
+        <div class="tl-empty hidden" id="tlEmpty">
+          <h3>这个时间范围内还没有变动记录</h3>
+          <p>首次采集只建立基线，不产生变动事件；之后的每日采集会累积上架、下架与修改记录。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <p><strong>资费观察</strong> · 历史事件以采集时刻为准，同一资费可能因运营商页面调整产生多条修改记录。</p>
+        <p style="margin-top:8px">时间轴仅供观察资费变迁，办理业务请以运营商官方渠道为准。</p>
+      </div>
+      <div class="footer-links">
+        <a href="./index.html"><span class="nav-long">资费查询</span><span class="nav-short">查询</span></a>
+        <a href="./subscribe.html">订阅提醒</a>
+        <a href="./data/history/index.json">历史索引</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="sheet-overlay" id="sheetOverlay"></div>
+  <aside class="sheet diff" id="detailSheet" aria-hidden="true">
+    <div class="sheet-head">
+      <span class="sheet-head-label" id="sheetLabel">变更详情</span>
+      <button class="sheet-close" id="detailClose" aria-label="关闭">×</button>
+    </div>
+    <div class="sheet-body" id="detailBody"></div>
+  </aside>
+
+  <script src="./config.js"></script>
+  <script src="./js/common.js"></script>
+  <script src="./js/timeline.js"></script>
+</body>
+</html>
