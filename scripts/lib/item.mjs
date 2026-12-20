@@ -49,6 +49,26 @@ export function itemHash(item) {
   });
 }
 
+/**
+ * Content identity used for cross-region dedupe. Status is deliberately
+ * excluded: a plan can be active in one province and archived in another.
+ * Same reportNo + different content must remain separate items.
+ */
+export function itemContentHash(item) {
+  return stableHash({
+    name: item.name,
+    category: item.category,
+    subcategory: item.subcategory,
+    price: item.price,
+    priceText: item.priceText,
+    onlineDate: item.onlineDate,
+    offlineDate: item.offlineDate,
+    reportNo: item.reportNo,
+    summary: item.summary,
+    fields: item.fields,
+  });
+}
+
 /** Compact index record shared by all carriers. */
 export function indexRecord(item) {
   return {

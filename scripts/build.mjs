@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { CARRIERS, PROVINCES, REGION_NAMES, regionName } from './lib/constants.mjs';
-import { indexRecord, itemDiff } from './lib/item.mjs';
+import { indexRecord, itemDiff, itemContentHash } from './lib/item.mjs';
 import { shortHash, uniq } from './lib/util.mjs';
 import {
   DATA_DIR, HISTORY_DIR, STATE_DIR, ensureDir, listDirs, readJson, shardOf, writeJson, writeJsonIfChanged,
@@ -102,33 +102,48 @@ export function buildHistoryIndex() {
   return months;
 }
 
-/** For Unicom only: promote tariffs that appear in many provinces to 全国. */
-function promoteUnicomNational(items) {
+/**
+ * For Unicom only: promote tariffs that appear in many provinces to 全国.
+ *
+ * Dedupe by 方案编号 (reportNo), never by display name: different regions may
+ * publish the same name with different contents. Even within one reportNo we
+ * keep different content variants separate; only the variant present in at
+ * least 10 provinces is promoted.
+ */
+export function promoteUnicomNational(items) {
   const groups = new Map();
   for (const item of items) {
-    const key = item.reportNo || item.name;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(item);
+    if (!item.reportNo) continue;
+    if (!groups.has(item.reportNo)) groups.set(item.reportNo, []);
+    groups.get(item.reportNo).push(item);
   }
+
+  const promotedIds = new Set();
   const promoted = [];
-  const keep = [];
   for (const list of groups.values()) {
-    const regions = uniq(list.flatMap((item) => item.regions));
-    if (regions.length >= 10 && list.every((item) => item.name === list[0].name)) {
-      const base = list.find((item) => item.status === 'active') || list[0];
+    const variants = new Map();
+    for (const item of list) {
+      const key = itemContentHash(item);
+      if (!variants.has(key)) variants.set(key, []);
+      variants.get(key).push(item);
+    }
+    for (const same of variants.values()) {
+      const regions = uniq(same.flatMap((item) => item.regions));
+      if (regions.length < 10) continue;
+      const base = same.find((item) => item.status === 'active') || same[0];
       promoted.push({
         ...base,
         scope: 'national',
         region: 'national',
         regions,
         id: base.id,
-        status: list.some((item) => item.status === 'active') ? 'active' : 'archived',
+        status: same.some((item) => item.status === 'active') ? 'active' : 'archived',
       });
-    } else {
-      keep.push(...list);
+      for (const item of same) promotedIds.add(item.id);
     }
   }
-  return [...keep, ...promoted];
+
+  return [...items.filter((item) => !promotedIds.has(item.id)), ...promoted];
 }
 
 function buildCarrier(result, opts) {
