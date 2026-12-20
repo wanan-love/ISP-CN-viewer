@@ -21,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      use_warp:
+        description: 'Try routing collector traffic through Cloudflare WARP'
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: collect-tariffs
@@ -72,6 +77,32 @@ jobs:
         run: |
           if ! command -v xvfb-run >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          fi
+      - name: Setup Cloudflare WARP
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.use_warp }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloudflare-warp
+          sudo systemctl enable --now warp-svc || (sudo warp-svc >/tmp/warp-svc.log 2>&1 &)
+          for i in $(seq 1 20); do
+            sudo warp-cli --accept-tos status >/dev/null 2>&1 && break
+            sleep 1
+          done
+          sudo warp-cli --accept-tos registration delete || true
+          sudo warp-cli --accept-tos registration new
+          sudo warp-cli --accept-tos mode warp+doh
+          sudo warp-cli --accept-tos connect
+          sleep 5
+          sudo warp-cli --accept-tos status || true
+          trace=$(curl -sS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace || true)
+          echo "$trace" | grep -E '^(ip|warp|loc)=' || true
+          if ! echo "$trace" | grep -qE '^warp=(on|plus)'; then
+            echo "::warning::WARP 未生效，回退为直连"
+            sudo warp-cli --accept-tos disconnect || true
           fi
       - name: Collect tariff data
         env:

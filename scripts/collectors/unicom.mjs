@@ -225,7 +225,7 @@ export async function collectCucc(opts = {}) {
         }
       }
     }
-    if (opts.onProgress) opts.onProgress(`${province.provName}: 新增 ${count} 条`);
+    if (opts.onProgress) opts.onProgress(`${province.provName}: 新增 ${count} 条（全国重复条目只取一次）`);
     await sleep(100);
   }
 

@@ -56,6 +56,8 @@ function postHttps(url, headers, body) {
       timeout: 60_000,
     }, (res) => {
       const chunks = [];
+      res.on('error', reject);
+      res.on('aborted', () => reject(new Error('response aborted')));
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
@@ -259,7 +261,7 @@ export async function collectCmcc(opts = {}) {
                 try {
                   local.push(normalize(raw, province.code, bean.tariffName || raw.tariffName || '', moduleName, isPublic));
                 } catch (error) {
-                  errors.push(`${province.name} ${name}: ${error.message}`);
+                  errors.push(`${province.name} ${name}: ${error?.code || error?.message || error?.name || String(error)}`);
                 }
               };
               for (const raw of bean.nonModuleList || []) push(raw, '');
@@ -269,11 +271,12 @@ export async function collectCmcc(opts = {}) {
             if (page <= pages) await sleep(120);
           } while (page <= pages);
         } catch (error) {
-          errors.push(`${province.name} ${attr}/${type1}/${type2}/${isPublic}: ${error.message}`);
+          errors.push(`${province.name} ${attr}/${type1}/${type2}/${isPublic}: ${error?.code || error?.message || error?.name || String(error)}`);
         }
       }
     }
-    if (opts.onProgress) opts.onProgress(`${province.name}: ${local.length} 条`);
+    const note = province.name === referenceProvince ? '（含全国）' : '（仅本省，全国条目已去重）';
+    if (opts.onProgress) opts.onProgress(`${province.name}: ${local.length} 条${note}`);
     return local;
   });
 
