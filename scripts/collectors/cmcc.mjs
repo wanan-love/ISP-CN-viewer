@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import https from 'node:https';
 import { CMCC_PROVINCE_CODES, PROVINCES, REGION_NAMES } from '../lib/constants.mjs';
 import { makeItem } from '../lib/item.mjs';
-import { chineseDateToIso, mapLimit, parsePrice, sleep, splitAmount, stripHtml, uniq } from '../lib/util.mjs';
+import { chineseDateToIso, mapLimit, parsePrice, shortHash, sleep, splitAmount, stripHtml, uniq } from '../lib/util.mjs';
 
 const AES_KEY = '03054BD8937F62FA8FE72F00012B9658';
 const AES_IV = '82787D91132E6AE5';
@@ -195,8 +195,13 @@ function normalize(raw, provinceCode, series, moduleName, isPublic) {
     raw.brandwidth ? `宽带 ${raw.brandwidth}` : '',
   ].filter(Boolean).join(' · ');
 
+  const fields = buildFields(raw, series, moduleName);
+  const fallbackId = String(raw.reportNo || '').trim()
+    ? `${String(raw.reportNo).trim()}:${shortHash(fields)}`
+    : `${provinceCode}:${name}:${shortHash(fields)}`;
+
   return makeItem({
-    id: `cmcc:${String(raw.id || '').trim() || `${name}|${raw.reportNo || ''}|${onlineDate}`}`,
+    id: `cmcc:${String(raw.id || '').trim() || fallbackId}`,
     name,
     carrier: 'cmcc',
     source: '中国移动资费公示',
@@ -212,7 +217,7 @@ function normalize(raw, provinceCode, series, moduleName, isPublic) {
     offlineDate,
     reportNo: String(raw.reportNo || ''),
     summary,
-    fields: buildFields(raw, series, moduleName),
+    fields,
   });
 }
 

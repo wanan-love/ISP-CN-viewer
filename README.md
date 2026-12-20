@@ -105,10 +105,10 @@ npm run build
 | --- | --- | --- |
 | 中国移动 `cmcc` | `h.app.coc.10086.cn` 资费公示接口 | AES-256-CBC 加密 + MD5 签名；Node `https.request` 开启 legacy TLS renegotiation；全国资费从参考省抓一次，避免 31 省重复；`tariffAttr=2/3` 为省级 |
 | 中国电信 `ctcc` | `www.189.cn/tariffZone/` | 瑞数 WAF：以普通进程启动本机 Edge/Chrome（`--remote-debugging-port`）后通过 CDP 接管，再在页面内发 XHR，由页面自身安全脚本加密参数 |
-| 中国联通 `cucc` | `mxx.client.10010.com`（来源页 `imgxx.client.10010.com`） | 表单 POST；分类树逐级取 ID 后分批查详情；相同 ID 多省出现时合并 `regions`，出现在 ≥10 省的同名同编号资费提升为全国；停售套餐归档 |
+| 中国联通 `cucc` | `mxx.client.10010.com`（来源页 `imgxx.client.10010.com`） | 表单 POST；分类树逐级取 ID 后分批查详情；相同 ID 多省出现时合并 `regions`；全国提升按**方案编号 + 内容指纹**分组，出现在 ≥10 省的相同内容才提升为全国，同名不同编号或同编号不同内容均保留独立条目；停售套餐归档 |
 | 中国广电 `cbn` | `m.10099.com.cn/contact-web/api` | JSON POST，`Access` 头为排序键值串的 SHA-1（含 timestamp）；按 33 个地区 × 分类查询；`stateFlag` / 下线日期判断归档 |
 
-采集耗时（参考本机测试，GitHub Actions 上会因网络不同而波动）：广电最快（分钟级）；电信单省十几秒；移动、联通省级条目多，全量约 1–3 小时。CI 使用 4 个矩阵任务并行采集四家运营商，每家独立超时 355 分钟。
+采集耗时（GitHub Actions + WARP 实测）：广电约 2 分钟、电信约 3 分钟、移动约 16 分钟、联通约 32 分钟；CI 使用 4 个矩阵任务并行采集四家运营商，每家独立超时 355 分钟。
 
 ### 环境变量
 
@@ -125,12 +125,12 @@ npm run build
 工作流：`.github/workflows/collect.yml`
 
 - 每天北京时间 02:17（UTC 18:17）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
-- `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`
+- `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`；采集前默认尝试连接 Cloudflare WARP（手动触发可用 `use_warp=false` 关闭），WARP 未生效时自动回退直连
 - `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
 - `deploy` 任务将站点产物发布到 GitHub Pages
 - 电信任务在 `xvfb-run` 下运行真实浏览器
 
-> 仓库内置一份**演示快照**：电信、广电覆盖全部 31 省，移动、联通覆盖少量省份（用于本地预览与 UI 验证），并且**故意不包含 `_state`**。因此首次运行工作流会自动进入基线模式，重建索引且不产生“新增/下架”风暴；从第二次运行开始才记录每日增量。建议第一次手动触发时把省份留空，执行全量基线。
+> 仓库当前已提交四家运营商的全量基线数据（移动 40,506、电信 22,304、联通 9,246、广电 6,340，共 78,396 条；联通西藏目录暂无公示数据，因此只有 30 个省级目录 + 全国）。从空仓库或没有 `_state` 的演示快照首次运行时，工作流会自动进入基线模式，不产生“新增/下架”风暴；之后每次运行才记录每日增量。
 
 首次启用步骤：
 

@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { CTCC_NATIONAL_CODE, CTCC_PROVINCE_CODES, PROVINCES } from '../lib/constants.mjs';
 import { makeItem } from '../lib/item.mjs';
-import { normalizeDate, parsePrice, parsePriceUnit, parseDateRange, sleep, stripHtml, uniq } from '../lib/util.mjs';
+import { normalizeDate, parsePrice, parsePriceUnit, parseDateRange, shortHash, sleep, stripHtml, uniq } from '../lib/util.mjs';
 
 const PORTAL = 'https://www.189.cn/tariffZone/';
 const PAGE_REFERER = 'https://www.189.cn/tariffZone/';
@@ -80,7 +80,14 @@ function normalize(raw, scope, regionCode, categoryGroup) {
   add('资费类型', raw.lable1Name || categoryGroup);
 
   const name = String(raw.name || '').trim();
-  const id = String(raw.id || raw.report_no || name).trim();
+  const rawId = String(raw.id || '').trim();
+  const reportNo = String(raw.report_no || '').trim();
+  // Never fall back to name alone: same name in different regions can have
+  // different contents. Include the content fingerprint in synthetic IDs.
+  const fallbackId = reportNo
+    ? `${reportNo}:${shortHash(fields)}`
+    : `${regionCode || scope}:${name}:${shortHash(fields)}`;
+  const id = rawId || fallbackId;
   const summary = content || stripHtml(raw.other_content).slice(0, 90);
   const isExpired = offlineDate && offlineDate < new Date().toISOString().slice(0, 10);
 
@@ -99,7 +106,7 @@ function normalize(raw, scope, regionCode, categoryGroup) {
     status: isExpired ? 'archived' : 'active',
     onlineDate,
     offlineDate,
-    reportNo: String(raw.report_no || ''),
+    reportNo,
     summary,
     fields,
   });

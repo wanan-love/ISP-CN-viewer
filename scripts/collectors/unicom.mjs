@@ -6,7 +6,7 @@
  */
 import { PROVINCES } from '../lib/constants.mjs';
 import { makeItem } from '../lib/item.mjs';
-import { normalizeDate, parsePrice, sleep, splitAmount, uniq } from '../lib/util.mjs';
+import { normalizeDate, parsePrice, shortHash, sleep, splitAmount, uniq } from '../lib/util.mjs';
 
 const API_BASE = 'https://mxx.client.10010.com/servicequerybusiness/queryTariffNew';
 const ORIGIN = 'https://imgxx.client.10010.com';
@@ -131,8 +131,16 @@ function normalize(detail, id, provinceCode, firstLevelName, secondLevelName) {
   const onlineDate = normalizedDate(detail.startDate);
   const offlineDate = normalizedDate(detail.endDate);
   const archived = firstLevelName === '停售套餐' || (offlineDate && offlineDate < new Date().toISOString().slice(0, 10));
+  const fields = buildFields(detail);
+  const rawId = String(id || '').trim();
+  const reportNo = String(detail.reportNo || '').trim();
+  // Different regions can publish the same name with different contents and
+  // sometimes share/omit ids. Only a content-aware key preserves variants.
+  const fallbackId = reportNo
+    ? `${reportNo}:${shortHash(fields)}`
+    : `${provinceCode || 'unknown'}:${name}:${shortHash(fields)}`;
   return makeItem({
-    id: `cucc:${id || detail.reportNo || name}`,
+    id: `cucc:${rawId || fallbackId}`,
     name,
     carrier: 'cucc',
     source: '中国联通资费专区',
@@ -146,9 +154,9 @@ function normalize(detail, id, provinceCode, firstLevelName, secondLevelName) {
     status: archived ? 'archived' : 'active',
     onlineDate,
     offlineDate,
-    reportNo: String(detail.reportNo || ''),
+    reportNo,
     summary: [detail.commonData ? `流量 ${splitAmount(detail.commonData, detail.dataUnit || 'GB')}` : '', detail.minute ? `通话 ${splitAmount(detail.minute, '分钟')}` : '', detail.serviceContent].filter(Boolean).join(' · '),
-    fields: buildFields(detail),
+    fields,
   });
 }
 
