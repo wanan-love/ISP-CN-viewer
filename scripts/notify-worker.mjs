@@ -7,9 +7,8 @@
  *   SUBSCRIBE_API_SECRET   shared secret configured on the Worker (ADMIN_SECRET)
  *   SITE_URL               used by the web build for deep links
  */
-import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './lib/repo.mjs';
+import { ROOT, readJson } from './lib/repo.mjs';
 
 const args = process.argv.slice(2);
 const fileArg = args.find((a) => a.startsWith('--file='));
@@ -19,10 +18,8 @@ const file = fileArg ? path.resolve(ROOT, fileArg.split('=')[1]) : path.join(ROO
 const apiBase = (process.env.SUBSCRIBE_API_URL || '').replace(/\/$/, '');
 const secret = process.env.SUBSCRIBE_API_SECRET || '';
 
-let payload;
-try {
-  payload = JSON.parse(fs.readFileSync(file, 'utf8'));
-} catch {
+const payload = readJson(file);
+if (!payload) {
   console.log('[notify] 没有找到变动文件，跳过');
   process.exit(0);
 }

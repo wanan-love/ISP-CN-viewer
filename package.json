@@ -12,9 +12,12 @@
     "collect:cbn": "node scripts/collect.mjs --carriers=cbn",
     "notify": "node scripts/notify-worker.mjs",
     "build": "node scripts/build.mjs",
+    "compress": "node scripts/compress-data.mjs",
+    "size": "node scripts/check-size.mjs",
     "dev": "serve public -l 4173",
     "worker:dev": "cd worker && wrangler dev",
     "worker:deploy": "cd worker && wrangler deploy",
+    "pages:deploy": "wrangler pages deploy public --project-name=isp-cn-view",
     "typecheck": "tsc -p worker/tsconfig.json --noEmit"
   },
   "dependencies": {

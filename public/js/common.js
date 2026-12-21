@@ -34,7 +34,26 @@
 
   function dataUrl(path) { return new URL(path, DATA_BASE).href; }
 
-  async function fetchJson(url) {
+  async function fetchJson(url, { gzip = true } = {}) {
+    if (gzip) {
+      const gzUrl = `${url}.gz`;
+      const res = await fetch(gzUrl, { cache: 'no-cache' });
+      if (res.ok) {
+        const buffer = await res.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        // Some static hosts transparently decode gzip and strip the header;
+        // only decompress when the gzip magic bytes are still present.
+        if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+          if (typeof DecompressionStream === 'undefined') {
+            throw new Error('当前浏览器不支持 gzip 解压，请升级浏览器');
+          }
+          const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return new Response(stream).json();
+        }
+        return JSON.parse(new TextDecoder().decode(buffer));
+      }
+      if (res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    }
     const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
@@ -42,7 +61,7 @@
 
   async function loadManifest() {
     if (!cache.has('manifest')) {
-      cache.set('manifest', fetchJson(dataUrl('manifest.json')).catch((error) => {
+      cache.set('manifest', fetchJson(dataUrl('manifest.json'), { gzip: false }).catch((error) => {
         cache.delete('manifest');
         throw error;
       }));
@@ -73,7 +92,7 @@
   }
 
   async function loadHistoryIndex() {
-    if (!cache.has('history-index')) cache.set('history-index', fetchJson(dataUrl('history/index.json')));
+    if (!cache.has('history-index')) cache.set('history-index', fetchJson(dataUrl('history/index.json'), { gzip: false }));
     return cache.get('history-index');
   }
 

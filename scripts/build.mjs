@@ -4,12 +4,12 @@
  * Turns normalised collector output into the lazy-loadable data tree used by
  * the website, while preserving history:
  *
- *   public/data/<carrier>/<region>/index.json       compact list records
- *   public/data/<carrier>/<region>/detail/<0-f>.json full records (16 shards)
- *   public/data/history/YYYY-MM.json                change events with snapshots
- *   public/data/_state/<carrier>.json               diff state (id → hash)
- *   public/data/manifest.json                       site metadata
- *   public/data/changes/latest.json                 events of the latest run
+ *   public/data/<carrier>/<region>/index.json.gz    compact list records
+ *   public/data/<carrier>/<region>/detail/<0-f>.json.gz full records (16 shards)
+ *   public/data/history/YYYY-MM.json.gz             change events with snapshots
+ *   public/data/_state/<carrier>.json.gz            diff state (id → hash)
+ *   public/data/manifest.json                       site metadata (plain)
+ *   public/data/changes/latest.json.gz              events of the latest run
  */
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -66,7 +66,7 @@ function writeDetailShard(carrier, region, item) {
   const data = readJson(file, { items: {} });
   data.items = data.items || {};
   data.items[item.id] = item;
-  writeJson(file, data);
+  writeJson(file, data, { gzip: true });
 }
 
 function appendHistory(events, runId) {
@@ -84,20 +84,21 @@ function appendHistory(events, runId) {
     const seen = new Set(existing.map((e) => e.eid));
     const merged = existing.concat(list.filter((e) => !seen.has(e.eid)));
     merged.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-    writeJson(file, merged);
+    writeJson(file, merged, { gzip: true });
   }
   return [...byMonth.keys()];
 }
 
 export function buildHistoryIndex() {
   ensureDir(HISTORY_DIR);
-  const months = [];
+  const byMonth = new Map();
   for (const name of fs.readdirSync(HISTORY_DIR)) {
-    if (!/^\d{4}-\d{2}\.json$/.test(name)) continue;
+    const match = name.match(/^(\d{4}-\d{2})\.json(?:\.gz)?$/);
+    if (!match) continue;
     const data = readJson(path.join(HISTORY_DIR, name), []);
-    months.push({ month: name.slice(0, 7), count: Array.isArray(data) ? data.length : 0 });
+    byMonth.set(match[1], { month: match[1], count: Array.isArray(data) ? data.length : 0 });
   }
-  months.sort((a, b) => b.month.localeCompare(a.month));
+  const months = [...byMonth.values()].sort((a, b) => b.month.localeCompare(a.month));
   writeJson(path.join(HISTORY_DIR, 'index.json'), months);
   return months;
 }
@@ -254,7 +255,7 @@ function buildCarrier(result, opts) {
       return String(a.n).localeCompare(String(b.n), 'zh-Hans-CN');
     });
     const file = path.join(DATA_DIR, carrier, region, 'index.json');
-    writeJsonIfChanged(file, arr);
+    writeJsonIfChanged(file, arr, { gzip: true });
     counts.set(region, {
       total: arr.length,
       active: arr.filter((r) => r.st === 0).length,
@@ -290,7 +291,7 @@ function buildCarrier(result, opts) {
     updatedAt: new Date().toISOString(),
     items: nextItems,
   };
-  writeJson(stateFile, nextState);
+  writeJson(stateFile, nextState, { gzip: true });
 
   return {
     carrier,
@@ -389,7 +390,7 @@ export function writeLatestChanges(events, runId) {
       url: `${site.replace(/\/$/, '')}/index.html?carrier=${event.carrier}&region=${event.region}&id=${encodeURIComponent(event.id)}`,
     })),
   };
-  writeJson(path.join(DATA_DIR, 'changes', 'latest.json'), payload);
+  writeJson(path.join(DATA_DIR, 'changes', 'latest.json'), payload, { gzip: true });
   return payload;
 }
 

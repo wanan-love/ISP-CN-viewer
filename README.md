@@ -23,13 +23,13 @@ public/                      静态站点（GitHub Pages 发布目录）
   js/timeline.js             时间轴
   js/subscribe.js            订阅向导
   data/                      采集产物（由 Actions 自动提交）
-    manifest.json            总览：各运营商、地区数量、最近更新
-    <carrier>/<region>/index.json          轻量索引（卡片列表只读它）
-    <carrier>/<region>/detail/<0-f>.json   详情分片（点开某条才加载）
-    history/index.json                     历史月份索引
-    history/YYYY-MM.json                   当月的变更事件（含前后快照）
-    changes/latest.json                    最近一次采集的变动（用于推送）
-    _state/<carrier>.json                  采集状态（用于 diff / 归档）
+    manifest.json            总览：各运营商、地区数量、最近更新（明文，方便直接查看）
+    <carrier>/<region>/index.json.gz       轻量索引（卡片列表只读它）
+    <carrier>/<region>/detail/<0-f>.json.gz 详情分片（点开某条才加载）
+    history/index.json                     历史月份索引（明文，很小）
+    history/YYYY-MM.json.gz                当月的变更事件（含前后快照）
+    changes/latest.json.gz                 最近一次采集的变动（用于推送）
+    _state/<carrier>.json.gz               采集状态（用于 diff / 归档）
 scripts/
   collect.mjs                采集入口（--carriers / --provinces / --baseline）
   build.mjs                  构建索引、历史、manifest
@@ -62,9 +62,11 @@ worker/                      Cloudflare Worker（订阅 + 扫码回调 + 推送�
 - 内容变化的资费 → `edit` 事件，附带 `changes`、`before`、`after`
 - 从公示中消失的资费 → 标记 `archived`，保留索引与详情，产生 `del` 事件，**不删除文件**
 - 采集结果为空时跳过写数据，避免异常导致整库被清空
-- 每次事件按 `eid` 去重追加到 `history/YYYY-MM.json`，永久保留
+- 每次事件按 `eid` 去重追加到 `history/YYYY-MM.json.gz`，永久保留
 
-**按需加载**：列表页只加载 `manifest.json`（KB 级）和所选地区的 `index.json`（KB~百 KB 级），点击卡片时才请求对应详情分片（16 分片之一）。时间轴只加载所选月份的 JSON。
+**按需加载**：列表页只加载 `manifest.json`（KB 级）和所选地区的 `index.json.gz`（KB~百 KB 级），点击卡片时才请求对应详情分片（16 分片之一）。时间轴只加载所选月份的 JSON。
+
+**存储压缩**：除 `manifest.json` 和 `history/index.json` 外，所有静态数据都以 `.json.gz` 形式保存。浏览器端通过 `DecompressionStream` 解压，GitHub Pages 的发布体积从约 **181 MB 降到 27 MB**；历史事件按月份 gzip，长期增长时也不会迅速逼近 Pages 的 1 GB 上限。`npm run compress` 可随时手工执行迁移，`npm run size` 检查发布体积（默认 600 MB 警告、800 MB 阻止发布）。
 
 ## 本地开发
 
@@ -126,7 +128,7 @@ npm run build
 
 - 每天北京时间 02:17（UTC 18:17）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
 - `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`；采集前默认尝试连接 Cloudflare WARP（手动触发可用 `use_warp=false` 关闭），WARP 未生效时自动回退直连
-- `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
+- `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → gzip 压缩 → 体积检查 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
 - `deploy` 任务将站点产物发布到 GitHub Pages
 - 电信任务在 `xvfb-run` 下运行真实浏览器
 
@@ -151,10 +153,20 @@ npm run build
 2. 添加一条 `CNAME` 记录指向 `<username>.github.io`（如用根域名可 CNAME Flattening），开启橙色云朵代理。
 3. 在 GitHub 仓库 Pages 设置里填写 Custom domain，并开启 Enforce HTTPS；Cloudflare SSL/TLS 使用 **Full (strict)** 或 **Full**。
 4. 建议在 Cloudflare **Cache Rules** 中配置：
-   - `/data/*`：Edge TTL 2–6 小时（数据每天更新一次），Browser TTL 10 分钟；历史月份文件 `history/20*.json` 可缓存更久
+   - `/data/*`：Edge TTL 2–6 小时（数据每天更新一次），Browser TTL 10 分钟；历史月份文件 `history/20*.json.gz` 可缓存更久
    - `*.html`：Edge TTL 10–30 分钟（保证新数据尽快可见）
    - `/css/*`、`/js/*`：Edge TTL 数小时至一天
 5. Cloudflare 的缓存可显著减少回源 GitHub Pages 的流量；国内访问速度取决于线路，Cloudflare 免费版不保证中国大陆节点。
+
+### Cloudflare Pages 备选部署
+
+站点是完全静态的，`public/` 就是最终产物；如果将来 GitHub Pages 的体积或流量成为瓶颈，可以直接改用 Cloudflare Pages：
+
+1. 在 Cloudflare Dashboard 创建 Pages 项目，构建命令留空（数据已由 Actions 提交）或使用 `npm run build && npm run compress`，输出目录填 `public`。
+2. 也可以手动上传：`npx wrangler pages deploy public --project-name=isp-cn-view`。
+3. 绑定自定义域名后，把 `SITE_URL` 和 Worker 的 `PUBLIC_SITE_URL` 改成新域名即可；静态数据路径和前端代码不需要改动。
+
+> 当前压缩后发布体积约 27 MB，距离 GitHub Pages 的 1 GB 上限还有很大余量，暂时不需要切换。
 
 ## WxPusher 订阅与推送
 
@@ -186,7 +198,7 @@ Worker 路由：
 | POST | `/api/subscriptions` | 创建订阅：`{selections:{carriers,regions,kinds}}`，调用 WxPusher 创建带 `extra=sub_token` 的参数二维码，返回 `qrUrl`、`link`、`token` |
 | GET | `/api/subscriptions/:token` | 查询扫码绑定状态（订阅页每 5 秒轮询） |
 | POST | `/api/wxpusher/callback` | WxPusher 回调：`action=app_subscribe`，将 `data.uid` 与 `data.extra` 绑定，写入 `user:<uid>` |
-| POST | `/api/notify` | 管理密钥调用：接收 `changes/latest.json`，按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
+| POST | `/api/notify` | 管理密钥调用：接收 `changes/latest.json.gz`，按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
 | GET | `/api/admin/stats` | 管理密钥调用：用户数、订阅数、最近推送结果 |
 
 订阅范围取值：
@@ -208,7 +220,7 @@ Worker 路由：
 1. 编辑 `public/config.js`，把 `apiBase` 设为 Worker 地址（如 `https://isp-cn-tariff-subscribe.xxx.workers.dev`）。留空时网站运行正常，但订阅页会提示未配置 API。
 2. 在 GitHub 仓库 Variables 设置 `SUBSCRIBE_API_URL` 为同一 Worker 地址；Secrets 设置 `SUBSCRIBE_API_SECRET` 为 `ADMIN_SECRET` 的值。
 3. 订阅页 `subscribe.html` 三步勾选：运营商（多选）→ 地区（全国 / 各省 / 全部地区，多选）→ 变动类型（多选）→ 生成二维码，微信扫码，页面自动检测绑定成功。
-4. 每天采集构建完成后，`notify-worker.mjs` 会把 `changes/latest.json` 交给 Worker 匹配并推送；没有变动时不会调用推送。也可手动试推：
+4. 每天采集构建完成后，`notify-worker.mjs` 会把 `changes/latest.json.gz` 交给 Worker 匹配并推送；没有变动时不会调用推送。也可手动试推：
 
 ```bash
 SUBSCRIBE_API_URL=https://xxx.workers.dev SUBSCRIBE_API_SECRET=xxx node scripts/notify-worker.mjs

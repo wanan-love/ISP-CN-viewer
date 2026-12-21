@@ -153,6 +153,10 @@ jobs:
           PROVINCES: ${{ inputs.provinces }}
           BASELINE: ${{ inputs.baseline }}
         run: node scripts/build-from-files.mjs tmp/results
+      - name: Compress static data
+        run: node scripts/compress-data.mjs
+      - name: Check site size
+        run: node scripts/check-size.mjs
       - name: Notify WxPusher subscribers
         continue-on-error: true
         env:
