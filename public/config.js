@@ -4,6 +4,6 @@
  * Leave empty to build the site without a live subscription API.
  */
 window.TARIFF_CONFIG = {
-  apiBase: '',
+  apiBase: 'https://isp-cn-api.acei.loc.cc',
   siteName: '资费观察',
 };

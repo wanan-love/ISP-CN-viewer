@@ -6,13 +6,13 @@
 - 每日自动采集，**历史数据不删除**：运营商下架的资费自动归档，变更留档
 - 资费变动时间轴：新上架、已下架、信息修改，支持**变更前后版本对比**
 - 基于 **WxPusher** 的多用户订阅提醒：运营商 → 地区 → 变动类型，三步勾选，扫码绑定，按 uid 推送
-- **GitHub Actions** 自动采集 + **GitHub Pages** 静态托管 + **Cloudflare CDN** 加速
+- **GitHub Actions** 自动采集 + **Cloudflare Pages** 静态托管 + **Cloudflare CDN** 加速（GitHub Pages 保留为备用）
 - **Cloudflare Workers + KV** 提供订阅、扫码回调与推送 API
 
 ## 目录结构
 
 ```
-public/                      静态站点（GitHub Pages 发布目录）
+public/                      静态站点（Cloudflare Pages 发布目录，GitHub Pages 备用）
   index.html                 资费查询
   timeline.html              变动时间轴
   subscribe.html             订阅提醒向导
@@ -38,7 +38,7 @@ scripts/
   collectors/                cmcc / telecom / unicom / broadnet 四个采集器
   lib/                       常量、工具、数据模型
 worker/                      Cloudflare Worker（订阅 + 扫码回调 + 推送）
-.github/workflows/collect.yml  每日采集 → 构建 → 推送 → 提交 → 部署 Pages
+.github/workflows/collect.yml  每日采集 → 构建 → 推送 → 提交 → 部署 Cloudflare Pages + GitHub Pages
 ```
 
 ## 数据与“不丢历史”的设计
@@ -66,7 +66,7 @@ worker/                      Cloudflare Worker（订阅 + 扫码回调 + 推送�
 
 **按需加载**：列表页只加载 `manifest.json`（KB 级）和所选地区的 `index.json.gz`（KB~百 KB 级），点击卡片时才请求对应详情分片（16 分片之一）。时间轴只加载所选月份的 JSON。
 
-**存储压缩**：除 `manifest.json` 和 `history/index.json` 外，所有静态数据都以 `.json.gz` 形式保存。浏览器端通过 `DecompressionStream` 解压，GitHub Pages 的发布体积从约 **181 MB 降到 27 MB**；历史事件按月份 gzip，长期增长时也不会迅速逼近 Pages 的 1 GB 上限。`npm run compress` 可随时手工执行迁移，`npm run size` 检查发布体积（默认 600 MB 警告、800 MB 阻止发布）。
+**存储压缩**：除 `manifest.json` 和 `history/index.json` 外，所有静态数据都以 `.json.gz` 形式保存。浏览器端通过 `DecompressionStream` 解压，站点发布体积从约 **181 MB 降到 27 MB**；历史事件按月份 gzip，长期增长时也不会迅速逼近静态托管上限。`npm run compress` 可随时手工执行迁移，`npm run size` 检查发布体积（默认 600 MB 警告、800 MB 阻止发布）。
 
 ## 本地开发
 
@@ -129,7 +129,8 @@ npm run build
 - 每天北京时间 02:17（UTC 18:17）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
 - `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`；采集前默认尝试连接 Cloudflare WARP（手动触发可用 `use_warp=false` 关闭），WARP 未生效时自动回退直连
 - `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → gzip 压缩 → 体积检查 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
-- `deploy` 任务将站点产物发布到 GitHub Pages
+- `deploy` 任务将站点产物发布到 GitHub Pages（备用）
+- `deploy-cloudflare` 任务将站点产物发布到 Cloudflare Pages（当前主站）
 - 电信任务在 `xvfb-run` 下运行真实浏览器
 
 > 仓库当前已提交四家运营商的全量基线数据（移动 40,506、电信 22,304、联通 9,246、广电 6,340，共 78,396 条；联通西藏目录暂无公示数据，因此只有 30 个省级目录 + 全国）。从空仓库或没有 `_state` 的演示快照首次运行时，工作流会自动进入基线模式，不产生“新增/下架”风暴；之后每次运行才记录每日增量。
@@ -138,54 +139,58 @@ npm run build
 
 1. 将项目推送到 GitHub 仓库（默认分支如 `main`）。
 2. **Settings → Actions → General → Workflow permissions** 选择 **Read and write permissions**（供机器人提交数据）。
-3. **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。
-4. 在 **Settings → Secrets and variables → Actions** 配置（可选，不配置则只采集、不推送）：
-   - Variables：`SUBSCRIBE_API_URL`、`SITE_URL`
-   - Secrets：`SUBSCRIBE_API_SECRET`
-5. 先手动触发一次工作流（默认会作为基线，不产生大量“新上架”事件）。
-6. 之后每天自动运行，数据变化会直接提交到 `public/data/`。
+3. 在 **Settings → Secrets and variables → Actions** 配置：
+   - Variables：`SITE_URL=https://isp-cn-view.acei.loc.cc`、`SUBSCRIBE_API_URL=https://isp-cn-api.acei.loc.cc`、`CLOUDFLARE_PAGES_PROJECT=isp-cn-view`、`CLOUDFLARE_ACCOUNT_ID=<账号ID>`
+   - Secrets：`CLOUDFLARE_API_TOKEN`、`SUBSCRIBE_API_SECRET`
+4. 先手动触发一次工作流（默认会作为基线，不产生大量“新上架”事件）。
+5. 之后每天自动运行，数据变化会直接提交到 `public/data/`。
 
-> 如果暂时不想用 Actions 部署 Pages，也可以把 Pages Source 设为 `main` 分支的 `/docs` 或根目录并自行调整；此时工作流中的 `deploy` 步骤已被设为 `continue-on-error`，不影响数据提交。
+### Cloudflare Pages 部署（当前主站）
 
-### Cloudflare CDN 加速
+当前线上：
 
-1. 在 Cloudflare 添加自己的域名（需要能修改 NS/解析）。
-2. 添加一条 `CNAME` 记录指向 `<username>.github.io`（如用根域名可 CNAME Flattening），开启橙色云朵代理。
-3. 在 GitHub 仓库 Pages 设置里填写 Custom domain，并开启 Enforce HTTPS；Cloudflare SSL/TLS 使用 **Full (strict)** 或 **Full**。
-4. 建议在 Cloudflare **Cache Rules** 中配置：
-   - `/data/*`：Edge TTL 2–6 小时（数据每天更新一次），Browser TTL 10 分钟；历史月份文件 `history/20*.json.gz` 可缓存更久
-   - `*.html`：Edge TTL 10–30 分钟（保证新数据尽快可见）
-   - `/css/*`、`/js/*`：Edge TTL 数小时至一天
-5. Cloudflare 的缓存可显著减少回源 GitHub Pages 的流量；国内访问速度取决于线路，Cloudflare 免费版不保证中国大陆节点。
+- 网站：`https://isp-cn-view.acei.loc.cc`
+- Worker API：`https://isp-cn-api.acei.loc.cc`
 
-### Cloudflare Pages 备选部署
+DNS 配置：
 
-站点是完全静态的，`public/` 就是最终产物；如果将来 GitHub Pages 的体积或流量成为瓶颈，可以直接改用 Cloudflare Pages：
+| 类型 | 名称 | 内容 | 代理 |
+| --- | --- | --- | --- |
+| CNAME | `isp-cn-view` | `isp-cn-view.pages.dev` | 开启 |
+| AAAA | `isp-cn-api` | `100::` | 开启 |
 
-1. 在 Cloudflare Dashboard 创建 Pages 项目，构建命令留空（数据已由 Actions 提交）或使用 `npm run build && npm run compress`，输出目录填 `public`。
-2. 也可以手动上传：`npx wrangler pages deploy public --project-name=isp-cn-view`。
-3. 绑定自定义域名后，把 `SITE_URL` 和 Worker 的 `PUBLIC_SITE_URL` 改成新域名即可；静态数据路径和前端代码不需要改动。
+`deploy-cloudflare` 任务通过 `cloudflare/wrangler-action` 自动发布 `public/`。也可以手动执行：
 
-> 当前压缩后发布体积约 27 MB，距离 GitHub Pages 的 1 GB 上限还有很大余量，暂时不需要切换。
+```bash
+npx wrangler pages deploy public --project-name=isp-cn-view --branch=main
+```
+
+Cloudflare Pages 本身已走 Cloudflare 边缘网络；如需进一步缓存，可配置 Cache Rules：
+
+- `/data/*`：Edge TTL 2–6 小时，Browser TTL 10 分钟
+- `/css/*`、`/js/*`：Edge TTL 数小时至一天
+
+> GitHub Actions 仍会同时部署 GitHub Pages 作为兜底；日常访问以 Cloudflare Pages 为准。当前压缩后发布体积约 27 MB，远低于 Pages 限制。
 
 ## WxPusher 订阅与推送
 
 ### 1. 部署 Cloudflare Worker
 
+当前 Worker 已使用 `SUBS` KV 命名空间部署到 `https://isp-cn-api.acei.loc.cc`。
+
 ```bash
 cd worker
+# 如果更换账号/重新创建 KV：
 npx wrangler kv namespace create SUBS
 # 把输出的 id 填入 wrangler.toml 的 [[kv_namespaces]] id
-```
 
-修改 `worker/wrangler.toml` 中的 `SITE_ORIGIN` 与 `PUBLIC_SITE_URL` 为最终站点地址（如 `https://tariff.example.com`）。
-
-```bash
-npx wrangler secret put WXPUSHER_APP_TOKEN     # WxPusher 应用 appToken
-npx wrangler secret put ADMIN_SECRET           # 通知/统计 API 密钥（随机长字符串）
+npx wrangler secret put WXPUSHER_APP_TOKEN     # WxPusher 应用 appToken（当前未配置）
+npx wrangler secret put ADMIN_SECRET           # 通知/统计 API 密钥（已配置）
 npx wrangler secret put WXPUSHER_CALLBACK_TOKEN # 可选：回调 URL 校验 token
 npx wrangler deploy
 ```
+
+`worker/wrangler.toml` 已包含 `isp-cn-api.acei.loc.cc/*` 路由和站点变量。
 
 本地调试：复制 `worker/.dev.vars.example` 为 `worker/.dev.vars` 填入测试值，然后 `npm run worker:dev`。
 
@@ -217,8 +222,8 @@ Worker 路由：
 
 ### 3. 连接站点与自动化
 
-1. 编辑 `public/config.js`，把 `apiBase` 设为 Worker 地址（如 `https://isp-cn-tariff-subscribe.xxx.workers.dev`）。留空时网站运行正常，但订阅页会提示未配置 API。
-2. 在 GitHub 仓库 Variables 设置 `SUBSCRIBE_API_URL` 为同一 Worker 地址；Secrets 设置 `SUBSCRIBE_API_SECRET` 为 `ADMIN_SECRET` 的值。
+1. `public/config.js` 的 `apiBase` 已设为 `https://isp-cn-api.acei.loc.cc`。
+2. GitHub 仓库 Variables 的 `SUBSCRIBE_API_URL` 也已设为该地址；Secret `SUBSCRIBE_API_SECRET` 与 Worker 的 `ADMIN_SECRET` 保持一致。
 3. 订阅页 `subscribe.html` 三步勾选：运营商（多选）→ 地区（全国 / 各省 / 全部地区，多选）→ 变动类型（多选）→ 生成二维码，微信扫码，页面自动检测绑定成功。
 4. 每天采集构建完成后，`notify-worker.mjs` 会读取 `changes/latest.json.gz` 并交给 Worker 匹配推送；没有变动时不会调用推送。也可手动试推：
 

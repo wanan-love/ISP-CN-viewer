@@ -384,7 +384,7 @@ export default {
         return await handleNotify(request, env);
       }
       if (url.pathname === '/api/admin/stats' && request.method === 'GET') {
-        return json(await handleStats(request, env));
+        return await handleStats(request, env);
       }
       return json({ ok: false, error: 'not found' }, 404);
     } catch (error) {
