@@ -32,6 +32,8 @@ interface SubscriptionRecord {
   createdAt: string;
   selections: Selection;
   status: 'pending' | 'bound';
+  /** WxPusher parameter-QR code; used to poll scan result as a callback fallback. */
+  qrCode?: string;
   uid?: string;
   boundAt?: string;
 }
@@ -62,6 +64,8 @@ const CARRIER_NAMES: Record<string, string> = {
 const KIND_LABELS: Record<string, string> = { add: '新上架', del: '已下架', edit: '信息变更' };
 const VALID_CARRIERS = new Set(['cmcc', 'ctcc', 'cucc', 'cbn']);
 const VALID_KINDS = new Set(['add', 'del', 'edit']);
+/** QR / pending-binding lifetime. The actual subscription is stored on user:<uid> indefinitely. */
+const QR_TTL_SECONDS = 300;
 
 function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -135,7 +139,7 @@ async function createWxPusherQr(env: Env, token: string): Promise<any> {
     body: JSON.stringify({
       appToken: env.WXPUSHER_APP_TOKEN,
       extra: token,
-      validTime: 2592000,
+      validTime: QR_TTL_SECONDS,
     }),
   });
   const data: any = await res.json();
@@ -163,6 +167,33 @@ async function sendWxMessage(env: Env, uids: string[], content: string, summary:
   if (!res.ok) throw new Error(data?.msg || `HTTP ${res.status}`);
   if (data.code !== 1000) throw new Error(data.msg || `code=${data.code}`);
   return data;
+}
+
+async function queryWxPusherUid(code: string): Promise<string> {
+  if (!code) return '';
+  try {
+    const res = await fetch(`https://wxpusher.zjiecode.com/api/fun/scan-qrcode-uid?code=${encodeURIComponent(code)}`);
+    const data: any = await res.json();
+    if (!res.ok || data?.code !== 1000) return '';
+    const result = data.data;
+    if (typeof result === 'string') return result;
+    return String(result?.uid || result?.UID || '');
+  } catch {
+    return '';
+  }
+}
+
+async function bindSubscription(env: Env, token: string, sub: SubscriptionRecord, uid: string): Promise<void> {
+  const updated: SubscriptionRecord = { ...sub, status: 'bound', uid, boundAt: new Date().toISOString() };
+  await env.SUBS.put(`sub:${token}`, JSON.stringify(updated), { expirationTtl: QR_TTL_SECONDS });
+
+  const userKey = `user:${uid}`;
+  const user: UserRecord = (await env.SUBS.get<UserRecord>(userKey, 'json')) || { uid, subscriptions: [], updatedAt: '' };
+  if (!user.subscriptions.some((item) => item.token === token)) {
+    user.subscriptions.push({ token, selections: sub.selections, createdAt: sub.createdAt });
+  }
+  user.updatedAt = new Date().toISOString();
+  await env.SUBS.put(userKey, JSON.stringify(user));
 }
 
 async function listAllUsers(env: Env): Promise<UserRecord[]> {
@@ -244,17 +275,22 @@ async function handleCreateSubscription(request: Request, env: Env): Promise<Res
     selections,
     status: 'pending',
   };
-  await env.SUBS.put(`sub:${token}`, JSON.stringify(record), { expirationTtl: 2592000 });
 
   try {
     const qr = await createWxPusherQr(env, token);
+    record.qrCode = String(qr.code || '');
+    await env.SUBS.put(`sub:${token}`, JSON.stringify(record), { expirationTtl: QR_TTL_SECONDS });
+    const expires = Number(qr.expires);
+    const expiresAt = Number.isFinite(expires) && expires > Date.now()
+      ? new Date(expires).toISOString()
+      : new Date(Date.now() + QR_TTL_SECONDS * 1000).toISOString();
     return json({
       ok: true,
       token,
       link: qr.link || qr.url || '',
-      qrUrl: qr.url || '',
+      qrUrl: qr.url || qr.shortUrl || '',
       shortUrl: qr.shortUrl || '',
-      expiresAt: new Date(Date.now() + 2592000 * 1000).toISOString(),
+      expiresAt,
     });
   } catch (error) {
     await env.SUBS.delete(`sub:${token}`);
@@ -276,16 +312,7 @@ async function handleCallback(request: Request, env: Env): Promise<Response> {
   const sub = await env.SUBS.get<SubscriptionRecord>(`sub:${extra}`, 'json');
   if (!sub) return json({ code: 1000, msg: 'subscription token expired' });
 
-  const updated: SubscriptionRecord = { ...sub, status: 'bound', uid, boundAt: new Date().toISOString() };
-  await env.SUBS.put(`sub:${extra}`, JSON.stringify(updated), { expirationTtl: 2592000 });
-
-  const userKey = `user:${uid}`;
-  const user: UserRecord = (await env.SUBS.get<UserRecord>(userKey, 'json')) || { uid, subscriptions: [], updatedAt: '' };
-  if (!user.subscriptions.some((item) => item.token === extra)) {
-    user.subscriptions.push({ token: extra, selections: sub.selections, createdAt: sub.createdAt });
-  }
-  user.updatedAt = new Date().toISOString();
-  await env.SUBS.put(userKey, JSON.stringify(user));
+  await bindSubscription(env, extra, sub, uid);
   return json({ code: 1000, msg: 'success' });
 }
 
@@ -374,7 +401,18 @@ export default {
       }
       const subMatch = url.pathname.match(/^\/api\/subscriptions\/(sub_[a-f0-9]+)$/);
       if (subMatch && request.method === 'GET') {
-        const sub = await env.SUBS.get<SubscriptionRecord>(`sub:${subMatch[1]}`, 'json');
+        const token = subMatch[1];
+        let sub = await env.SUBS.get<SubscriptionRecord>(`sub:${token}`, 'json');
+        // Fallback for apps whose WxPusher callback URL is not configured:
+        // query the parameter-QR scan result directly. The frontend polls at
+        // >=10s intervals (WxPusher's documented minimum polling interval).
+        if (sub?.status === 'pending' && sub.qrCode) {
+          const uid = await queryWxPusherUid(sub.qrCode);
+          if (uid) {
+            await bindSubscription(env, token, sub, uid);
+            sub = { ...sub, status: 'bound', uid };
+          }
+        }
         return withCors(json({ ok: true, status: sub?.status || 'expired', bound: sub?.status === 'bound' }), env);
       }
       if (url.pathname === '/api/wxpusher/callback' && request.method === 'POST') {

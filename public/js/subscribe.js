@@ -139,7 +139,7 @@
         <div class="qr-info">
           <h3>扫码完成订阅</h3>
           <p>使用微信扫描二维码，关注 WxPusher 服务号并确认订阅。完成后本页面会自动更新状态。</p>
-          <p style="color:var(--text-3)">订阅有效期约 30 天，到期后可重新扫码；修改范围也请重新扫码生成。</p>
+          <p style="color:var(--text-3)">二维码有效期约 5 分钟，过期后请重新生成；扫码成功后订阅长期有效，可随时重新扫码调整范围。</p>
           <div class="qr-status" id="qrStatus"><span class="dot"></span><span>等待扫码绑定…</span></div>
           <div class="qr-link">
             <input id="subscribeLink" readonly value="${P.esc(result.link || result.qrUrl || '')}" />
@@ -171,10 +171,20 @@
 
   function startPolling(token) {
     clearInterval(state.pollTimer);
-    let ticks = 0;
-    state.pollTimer = setInterval(async () => {
-      ticks++;
-      if (ticks > 120) { clearInterval(state.pollTimer); return; }
+    const expiresAt = Date.parse(state.result?.expiresAt || '');
+    const deadline = Number.isFinite(expiresAt) ? expiresAt : Date.now() + 300000;
+    let running = false;
+    const showExpired = () => {
+      clearInterval(state.pollTimer);
+      const el = P.$('#qrStatus');
+      if (el && !state.result?.bound) {
+        el.innerHTML = '<span class="dot"></span><span>二维码已过期，请重新生成</span>';
+      }
+    };
+    const poll = async () => {
+      if (running) return;
+      if (Date.now() > deadline) { showExpired(); return; }
+      running = true;
       try {
         const res = await fetch(`${API_BASE}/api/subscriptions/${token}`);
         const data = await res.json();
@@ -182,9 +192,14 @@
           clearInterval(state.pollTimer);
           markBound();
           P.toast('订阅绑定成功');
+        } else if (data.status === 'expired') {
+          showExpired();
         }
       } catch { /* ignore transient errors */ }
-    }, 5000);
+      finally { running = false; }
+    };
+    poll();
+    state.pollTimer = setInterval(poll, 10000);
   }
 
   function updateCounts() {

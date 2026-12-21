@@ -216,9 +216,9 @@ Worker 路由：
 
 1. 在 [WxPusher 官网](https://wxpusher.zjiecode.com/) 注册并创建应用，获取 `appToken`（部分应用能力需要审核通过，请按平台要求填写应用信息）。
 2. 在应用的回调配置中填写：`https://<你的 Worker 域名>/api/wxpusher/callback?token=<WXPUSHER_CALLBACK_TOKEN>`，订阅事件回调 `app_subscribe`。如 WxPusher 要求验证回调，可按其文档返回要求的内容；本 Worker 对非 `app_subscribe` 事件返回 `code:1000`。
-3. 提醒能力依赖 WxPusher 的“带参数二维码”与“按 uid 推送”。Worker 创建二维码时传 `extra=sub_token`、`validTime=2592000`（30 天），用户微信扫码关注后，回调携带 `uid + extra`，即完成绑定。
+3. 提醒能力依赖 WxPusher 的“带参数二维码”与“按 uid 推送”。Worker 创建二维码时传 `extra=sub_token`、`validTime=300`（5 分钟），用户微信扫码关注后，回调携带 `uid + extra` 即完成绑定；如果未配置回调地址，Worker 会通过 WxPusher 的 `scan-qrcode-uid` 查询接口兜底绑定（前端每 10 秒轮询一次）。
 
-安全说明：`appToken` 只保存在 Worker Secrets，不会下发到浏览器；`/api/notify` 与 `/api/admin/stats` 使用 `x-api-secret`（常量时间比较）；创建订阅接口有每 IP 每分钟 12 次的限流；订阅记录 30 天过期，用户可随时重新扫码换绑。
+安全说明：`appToken` 只保存在 Worker Secrets，不会下发到浏览器；`/api/notify` 与 `/api/admin/stats` 使用 `x-api-secret`（常量时间比较）；创建订阅接口有每 IP 每分钟 12 次的限流；**仅二维码/待绑定记录有效期为 5 分钟**，绑定后的订阅保存在用户记录中，长期有效，可随时重新扫码换绑。
 
 ### 3. 连接站点与自动化
 
