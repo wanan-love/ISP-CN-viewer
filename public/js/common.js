@@ -199,9 +199,10 @@
   }
 
   function scopeChip(record) {
-    return Number(record.sc) === 0
-      ? '<span class="chip scope">全国</span>'
-      : `<span class="chip scope local">${esc((record.rg && record.rg[0] && regionName(record.rg[0])) || '省级')}</span>`;
+    if (Number(record.sc) === 0) return '<span class="chip scope">全国</span>';
+    const regions = record.rg || [];
+    if (regions.length > 1) return '<span class="chip scope local">多省</span>';
+    return `<span class="chip scope local">${esc((regions[0] && regionName(regions[0])) || '省级')}</span>`;
   }
 
   /** Render a full detail item (sheet content). */
@@ -235,7 +236,10 @@
         : `<div class="detail-price"><span class="price-num" style="font-size:28px">${esc(item.priceText)}</span></div>`;
     }
 
-    return `<div class="detail-series">${esc(carrierName(item.carrier))} · ${esc(regionName(item.region))}</div>
+    const regionLabel = item.scope === 'national'
+      ? '全国'
+      : ((item.regions || []).length > 1 ? '多省' : regionName(item.region));
+    return `<div class="detail-series">${esc(carrierName(item.carrier))} · ${esc(regionLabel)}</div>
       <h2 class="detail-name">${esc(item.name)}</h2>
       <div class="detail-chips">${chips}</div>
       ${price}

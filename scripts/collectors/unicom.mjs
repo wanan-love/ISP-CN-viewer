@@ -184,6 +184,7 @@ export async function collectCucc(opts = {}) {
   // only the first time an id is seen, while accumulating its province list.
   const detailSeen = new Set();
   const regionsById = new Map();
+  const rawIdByItemId = new Map();
   const itemMap = new Map();
 
   for (const province of targets) {
@@ -221,6 +222,7 @@ export async function collectCucc(opts = {}) {
               try {
                 const item = normalize(detail, row?.id, regionCode, level.firstLevelName, second.secondLevelName);
                 itemMap.set(item.id, item);
+                rawIdByItemId.set(item.id, String(row?.id || '').trim());
                 count++;
               } catch (error) {
                 errors.push(`${province.provName} ${detail.name}: ${error.message}`);
@@ -238,7 +240,8 @@ export async function collectCucc(opts = {}) {
   }
 
   for (const item of itemMap.values()) {
-    item.regions = [...(regionsById.get(item.id.split(':', 2)[1]) || item.regions)];
+    const rawId = rawIdByItemId.get(item.id);
+    if (rawId !== undefined && regionsById.has(rawId)) item.regions = [...regionsById.get(rawId)];
   }
 
   return {

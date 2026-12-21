@@ -66,7 +66,7 @@ worker/                      Cloudflare Worker（订阅 + 扫码回调 + 推送�
 
 **按需加载**：列表页只加载 `manifest.json`（KB 级）和所选地区的 `index.json.gz`（KB~百 KB 级），点击卡片时才请求对应详情分片（16 分片之一）。时间轴只加载所选月份的 JSON。
 
-**存储压缩**：除 `manifest.json` 和 `history/index.json` 外，所有静态数据都以 `.json.gz` 形式保存。浏览器端通过 `DecompressionStream` 解压，站点发布体积从约 **181 MB 降到 27 MB**；历史事件按月份 gzip，长期增长时也不会迅速逼近静态托管上限。`npm run compress` 可随时手工执行迁移，`npm run size` 检查发布体积（默认 600 MB 警告、800 MB 阻止发布）。
+**存储压缩**：除 `manifest.json` 和 `history/index.json` 外，所有静态数据都以 `.json.gz` 形式保存。浏览器端通过 `DecompressionStream` 解压，站点发布体积从约 **181 MB 降到约 38 MB**；历史事件按月份 gzip，长期增长时也不会迅速逼近静态托管上限。`npm run compress` 可随时手工执行迁移，`npm run size` 检查发布体积（默认 600 MB 警告、800 MB 阻止发布）。
 
 ## 本地开发
 
@@ -107,7 +107,7 @@ npm run build
 | --- | --- | --- |
 | 中国移动 `cmcc` | `h.app.coc.10086.cn` 资费公示接口 | AES-256-CBC 加密 + MD5 签名；Node `https.request` 开启 legacy TLS renegotiation；全国资费从参考省抓一次，避免 31 省重复；`tariffAttr=2/3` 为省级 |
 | 中国电信 `ctcc` | `www.189.cn/tariffZone/` | 瑞数 WAF：以普通进程启动本机 Edge/Chrome（`--remote-debugging-port`）后通过 CDP 接管，再在页面内发 XHR，由页面自身安全脚本加密参数 |
-| 中国联通 `cucc` | `mxx.client.10010.com`（来源页 `imgxx.client.10010.com`） | 表单 POST；分类树逐级取 ID 后分批查详情；相同 ID 多省出现时合并 `regions`；全国提升按**方案编号 + 内容指纹**分组，出现在 ≥10 省的相同内容才提升为全国，同名不同编号或同编号不同内容均保留独立条目；停售套餐归档 |
+| 中国联通 `cucc` | `mxx.client.10010.com`（来源页 `imgxx.client.10010.com`） | 表单 POST；分类树逐级取 ID 后分批查详情；相同原始 ID 多省出现时只取一次详情并保留完整 `regions`，构建时按采集到的省份关系写入各省索引，**不做全国提升**（不生成 `national` 目录）；停售套餐归档 |
 | 中国广电 `cbn` | `m.10099.com.cn/contact-web/api` | JSON POST，`Access` 头为排序键值串的 SHA-1（含 timestamp）；按 33 个地区 × 分类查询；`stateFlag` / 下线日期判断归档 |
 
 采集耗时（GitHub Actions + WARP 实测）：广电约 2 分钟、电信约 3 分钟、移动约 16 分钟、联通约 32 分钟；CI 使用 4 个矩阵任务并行采集四家运营商，每家独立超时 355 分钟。
@@ -133,7 +133,7 @@ npm run build
 - `deploy-cloudflare` 任务将站点产物发布到 Cloudflare Pages（当前主站）
 - 电信任务在 `xvfb-run` 下运行真实浏览器
 
-> 仓库当前已提交四家运营商的全量基线数据（移动 40,506、电信 22,304、联通 9,246、广电 6,340，共 78,396 条；联通西藏目录暂无公示数据，因此只有 30 个省级目录 + 全国）。从空仓库或没有 `_state` 的演示快照首次运行时，工作流会自动进入基线模式，不产生“新增/下架”风暴；之后每次运行才记录每日增量。
+> 仓库当前已提交四家运营商的全量基线数据（移动 46,643、电信 22,304、联通省级索引 222,662、广电 6,340，共 297,949 条）。其中联通原始唯一资费 10,189 条，按采集到的多省关系展开到 31 个省级目录，不设全国目录。从空仓库或没有 `_state` 的演示快照首次运行时，工作流会自动进入基线模式，不产生“新增/下架”风暴；之后每次运行才记录每日增量。
 
 首次启用步骤：
 
@@ -170,7 +170,7 @@ Cloudflare Pages 本身已走 Cloudflare 边缘网络；如需进一步缓存，
 - `/data/*`：Edge TTL 2–6 小时，Browser TTL 10 分钟
 - `/css/*`、`/js/*`：Edge TTL 数小时至一天
 
-> GitHub Actions 仍会同时部署 GitHub Pages 作为兜底；日常访问以 Cloudflare Pages 为准。当前压缩后发布体积约 27 MB，远低于 Pages 限制。
+> GitHub Actions 仍会同时部署 GitHub Pages 作为兜底；日常访问以 Cloudflare Pages 为准。当前压缩后发布体积约 38 MB，远低于 Pages 限制。
 
 ## WxPusher 订阅与推送
 
@@ -201,7 +201,7 @@ Worker 路由：
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/public-config` | 是否启用订阅 |
 | POST | `/api/subscriptions` | 创建订阅：`{selections:{carriers,regions,kinds}}`，调用 WxPusher 创建带 `extra=sub_token` 的参数二维码，返回 `qrUrl`、`link`、`token` |
-| GET | `/api/subscriptions/:token` | 查询扫码绑定状态（订阅页每 5 秒轮询） |
+| GET | `/api/subscriptions/:token` | 查询扫码绑定状态（订阅页每 10 秒轮询） |
 | POST | `/api/wxpusher/callback` | WxPusher 回调：`action=app_subscribe`，将 `data.uid` 与 `data.extra` 绑定，写入 `user:<uid>` |
 | POST | `/api/notify` | 管理密钥调用：接收 `changes/latest` 的变动内容（构建产物为 `.json.gz`），按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
 | GET | `/api/admin/stats` | 管理密钥调用：用户数、订阅数、最近推送结果 |

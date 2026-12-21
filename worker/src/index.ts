@@ -50,6 +50,8 @@ interface ChangeEvent {
   carrierName: string;
   region: string;
   regionName: string;
+  /** All provinces the item belongs to (CUCC raw items can span many). */
+  regions?: string[];
   kind: 'add' | 'del' | 'edit';
   id: string;
   name: string;
@@ -218,7 +220,9 @@ function matchEvents(user: UserRecord, events: ChangeEvent[]): ChangeEvent[] {
     for (const event of events) {
       if (!carriers.includes(event.carrier)) continue;
       if (!kinds.includes(event.kind)) continue;
-      const regionMatch = regions.includes('*') || regions.includes(event.region);
+      const regionMatch = regions.includes('*')
+        || regions.includes(event.region)
+        || (event.regions || []).some((region) => regions.includes(region));
       if (!regionMatch) continue;
       matched.set(event.eid, event);
     }

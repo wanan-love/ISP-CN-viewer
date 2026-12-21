@@ -180,7 +180,8 @@
     P.$('#sheetOverlay').classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     try {
-      const item = await P.loadDetail(state.carrier, state.region, id);
+      const record = all.find((r) => r.i === id);
+      const item = await P.loadDetail(state.carrier, record?.dr || state.region, id);
       body.innerHTML = P.detailHTML(item);
     } catch (error) {
       body.innerHTML = `<div class="sheet-loading">详情加载失败：${P.esc(error.message)}</div>`;

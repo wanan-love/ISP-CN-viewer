@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { CARRIERS, PROVINCES, REGION_NAMES, regionName } from './lib/constants.mjs';
-import { indexRecord, itemDiff, itemContentHash } from './lib/item.mjs';
+import { indexRecord, itemDiff } from './lib/item.mjs';
 import { shortHash, uniq } from './lib/util.mjs';
 import {
   DATA_DIR, HISTORY_DIR, STATE_DIR, ensureDir, listDirs, readJson, shardOf, writeJson, writeJsonIfChanged,
@@ -103,50 +103,6 @@ export function buildHistoryIndex() {
   return months;
 }
 
-/**
- * For Unicom only: promote tariffs that appear in many provinces to 全国.
- *
- * Dedupe by 方案编号 (reportNo), never by display name: different regions may
- * publish the same name with different contents. Even within one reportNo we
- * keep different content variants separate; only the variant present in at
- * least 10 provinces is promoted.
- */
-export function promoteUnicomNational(items) {
-  const groups = new Map();
-  for (const item of items) {
-    if (!item.reportNo) continue;
-    if (!groups.has(item.reportNo)) groups.set(item.reportNo, []);
-    groups.get(item.reportNo).push(item);
-  }
-
-  const promotedIds = new Set();
-  const promoted = [];
-  for (const list of groups.values()) {
-    const variants = new Map();
-    for (const item of list) {
-      const key = itemContentHash(item);
-      if (!variants.has(key)) variants.set(key, []);
-      variants.get(key).push(item);
-    }
-    for (const same of variants.values()) {
-      const regions = uniq(same.flatMap((item) => item.regions));
-      if (regions.length < 10) continue;
-      const base = same.find((item) => item.status === 'active') || same[0];
-      promoted.push({
-        ...base,
-        scope: 'national',
-        region: 'national',
-        regions,
-        id: base.id,
-        status: same.some((item) => item.status === 'active') ? 'active' : 'archived',
-      });
-      for (const item of same) promotedIds.add(item.id);
-    }
-  }
-
-  return [...items.filter((item) => !promotedIds.has(item.id)), ...promoted];
-}
-
 function buildCarrier(result, opts) {
   const { carrier } = result;
   const partial = opts.partialRegions && opts.partialRegions.length > 0;
@@ -160,10 +116,12 @@ function buildCarrier(result, opts) {
     return { carrier, events: [], errors: result.errors || [], skipped: '采集结果为空，保留原有数据' };
   }
 
+  const isCuccRaw = carrier === 'cucc';
   let items = result.items;
-  if (carrier === 'cucc') items = promoteUnicomNational(items);
   if (partial) {
-    items = items.filter((item) => item.scope === 'province' && partialSet.has(item.region));
+    items = items.filter((item) => item.scope === 'province' && (isCuccRaw
+      ? (item.regions || [item.region]).some((r) => partialSet.has(r))
+      : partialSet.has(item.region)));
     items = items.filter((item) => state?.items?.[item.id]?.r !== 'national');
   }
 
@@ -177,7 +135,7 @@ function buildCarrier(result, opts) {
   // Compare new items against previous state.
   for (const item of items) {
     const old = state?.items?.[item.id];
-    const oldRegion = old?.r || '';
+    const oldRegion = old?.r && !(isCuccRaw && old.r === 'national') ? old.r : '';
     const region = item.scope === 'national' ? 'national' : (oldRegion || item.region || item.regions[0]);
     if (!region) continue;
     if (oldRegion && oldRegion !== region) {
@@ -210,6 +168,11 @@ function buildCarrier(result, opts) {
     }
   }
 
+  const regionSets = isCuccRaw
+    ? new Map(items.map((item) => [item.id, new Set(uniq([item.region, ...(item.regions || [])]))]))
+    : null;
+  const archivedRegions = new Set();
+
   // Items that disappeared from the crawl stay in the archive.
   if (!isBaseline) {
     for (const [id, old] of Object.entries(state?.items || {})) {
@@ -221,16 +184,32 @@ function buildCarrier(result, opts) {
       const archivedItem = { ...before, status: 'archived', hash: before.hash || old.h };
       writeDetailShard(carrier, region, archivedItem);
       state.items[id] = { ...old, st: 'archived' };
+      archivedRegions.add(region);
+      if (isCuccRaw) for (const r of old.rg || []) archivedRegions.add(r);
       events.push(makeEvent({ carrier, kind: 'del', item: archivedItem, before: archivedItem, changes: [], runId, today }));
     }
   }
 
-  // Merge region indexes for touched regions.
-  const touched = new Set(items.map((item) => item.region));
+  // Merge region indexes for touched regions. Unicom raw items are indexed
+  // in every province they were collected from, without promoting to 全国.
+  const touched = new Set();
+  if (isCuccRaw) {
+    for (const item of items) for (const r of regionSets.get(item.id)) touched.add(r);
+  } else {
+    for (const item of items) touched.add(item.region);
+  }
   for (const region of vacated.keys()) touched.add(region);
+  for (const region of archivedRegions) touched.add(region);
   if (!isBaseline && !partial) {
     for (const [id, old] of Object.entries(state?.items || {})) {
-      if (!newMap.has(id)) touched.add(old.r);
+      if (!newMap.has(id)) {
+        touched.add(old.r);
+        if (isCuccRaw) for (const r of old.rg || []) touched.add(r);
+      } else if (isCuccRaw) {
+        // Keep removing stale province rows when a raw item's region list shrinks.
+        if (old.r) touched.add(old.r);
+        for (const r of old.rg || []) touched.add(r);
+      }
     }
   }
   if (isBaseline || !state?.items) {
@@ -243,11 +222,24 @@ function buildCarrier(result, opts) {
     const records = new Map();
     for (const [id, record] of oldRecords) {
       if (vacated.get(region)?.has(id)) continue;
+      if (isCuccRaw) {
+        const set = regionSets.get(id);
+        if (set && !set.has(region)) continue;
+      }
       const st = state?.items?.[id]?.st;
       records.set(id, st === 'archived' && record.st !== 1 ? { ...record, st: 1 } : record);
     }
     for (const item of items) {
-      if (item.region === region) records.set(item.id, indexRecord(item));
+      if (isCuccRaw) {
+        if (!regionSets.get(item.id)?.has(region)) continue;
+        const record = indexRecord(item);
+        // Secondary province rows point at the primary region that holds the
+        // detail shard for this raw Unicom item.
+        if (item.region !== region) record.dr = item.region;
+        records.set(item.id, record);
+      } else if (item.region === region) {
+        records.set(item.id, indexRecord(item));
+      }
     }
     const arr = [...records.values()].sort((a, b) => {
       if (b.st !== a.st) return a.st - b.st;
@@ -282,7 +274,12 @@ function buildCarrier(result, opts) {
   // Persist the new diff state.
   const nextItems = { ...(state?.items || {}) };
   for (const item of items) {
-    nextItems[item.id] = { h: item.hash, r: item.region, st: item.status === 'archived' ? 'archived' : 'active' };
+    nextItems[item.id] = {
+      h: item.hash,
+      r: item.region,
+      st: item.status === 'archived' ? 'archived' : 'active',
+      ...(isCuccRaw ? { rg: uniq([item.region, ...(item.regions || [])]) } : {}),
+    };
   }
   const nextState = {
     version: 1,
@@ -386,6 +383,7 @@ export function writeLatestChanges(events, runId) {
     events: events.map((event) => ({
       eid: event.eid, carrier: event.carrier, carrierName: event.carrierName,
       region: event.region, regionName: event.regionName, kind: event.kind,
+      regions: event.after?.regions || event.before?.regions || [],
       id: event.id, name: event.name, category: event.category, priceText: event.priceText,
       url: `${site.replace(/\/$/, '')}/index.html?carrier=${event.carrier}&region=${event.region}&id=${encodeURIComponent(event.id)}`,
     })),
