@@ -117,19 +117,26 @@ async function request(endpoint, payload, { retries = 4 } = {}) {
 
 async function discoverCombos(provCode) {
   const all = [];
-  for (const type1 of ['1', '2']) {
-    try {
-      const res = await request('getType2List', { province: provCode, isPublic: '1', tariffAttr: '1', type1, type2: '1' });
-      if (Array.isArray(res.data)) {
-        for (const row of res.data) {
-          if (!row || row.tariffAttr === undefined || row.type2 === undefined) continue;
-          const attr = String(row.tariffAttr);
-          if (!['1', '2', '3'].includes(attr)) continue;
-          all.push([attr, String(row.type1 ?? type1), String(row.type2)]);
+  // The gateway only returns the combinations belonging to the requested
+  // tariffAttr. Query 1/2/3 separately so province-specific packages are not
+  // lost just because nationwide (1) combinations exist.
+  for (const requestedAttr of ['1', '2', '3']) {
+    for (const type1 of ['1', '2']) {
+      try {
+        const res = await request('getType2List', {
+          province: provCode, isPublic: '1', tariffAttr: requestedAttr, type1, type2: '1',
+        });
+        if (Array.isArray(res.data)) {
+          for (const row of res.data) {
+            if (!row || row.type2 === undefined) continue;
+            const attr = String(row.tariffAttr ?? requestedAttr);
+            if (!['1', '2', '3'].includes(attr)) continue;
+            all.push([attr, String(row.type1 ?? type1), String(row.type2)]);
+          }
         }
+      } catch {
+        // one category request failing should not abort the whole province
       }
-    } catch {
-      // one category request failing should not abort the whole province
     }
   }
   const unique = [...new Map(all.map((c) => [c.join('/'), c])).values()];
