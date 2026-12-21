@@ -2,8 +2,8 @@ name: Collect tariff data & deploy site
 
 on:
   schedule:
-    # 02:17 China Standard Time (UTC+8) every day
-    - cron: '17 18 * * *'
+    # 09:00 China Standard Time (UTC+8) every day
+    - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       carrier:
