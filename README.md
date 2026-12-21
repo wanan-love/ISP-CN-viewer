@@ -198,7 +198,7 @@ Worker 路由：
 | POST | `/api/subscriptions` | 创建订阅：`{selections:{carriers,regions,kinds}}`，调用 WxPusher 创建带 `extra=sub_token` 的参数二维码，返回 `qrUrl`、`link`、`token` |
 | GET | `/api/subscriptions/:token` | 查询扫码绑定状态（订阅页每 5 秒轮询） |
 | POST | `/api/wxpusher/callback` | WxPusher 回调：`action=app_subscribe`，将 `data.uid` 与 `data.extra` 绑定，写入 `user:<uid>` |
-| POST | `/api/notify` | 管理密钥调用：接收 `changes/latest.json.gz`，按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
+| POST | `/api/notify` | 管理密钥调用：接收 `changes/latest` 的变动内容（构建产物为 `.json.gz`），按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
 | GET | `/api/admin/stats` | 管理密钥调用：用户数、订阅数、最近推送结果 |
 
 订阅范围取值：
@@ -220,7 +220,7 @@ Worker 路由：
 1. 编辑 `public/config.js`，把 `apiBase` 设为 Worker 地址（如 `https://isp-cn-tariff-subscribe.xxx.workers.dev`）。留空时网站运行正常，但订阅页会提示未配置 API。
 2. 在 GitHub 仓库 Variables 设置 `SUBSCRIBE_API_URL` 为同一 Worker 地址；Secrets 设置 `SUBSCRIBE_API_SECRET` 为 `ADMIN_SECRET` 的值。
 3. 订阅页 `subscribe.html` 三步勾选：运营商（多选）→ 地区（全国 / 各省 / 全部地区，多选）→ 变动类型（多选）→ 生成二维码，微信扫码，页面自动检测绑定成功。
-4. 每天采集构建完成后，`notify-worker.mjs` 会把 `changes/latest.json.gz` 交给 Worker 匹配并推送；没有变动时不会调用推送。也可手动试推：
+4. 每天采集构建完成后，`notify-worker.mjs` 会读取 `changes/latest.json.gz` 并交给 Worker 匹配推送；没有变动时不会调用推送。也可手动试推：
 
 ```bash
 SUBSCRIBE_API_URL=https://xxx.workers.dev SUBSCRIBE_API_SECRET=xxx node scripts/notify-worker.mjs
