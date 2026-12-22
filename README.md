@@ -126,7 +126,7 @@ npm run build
 
 工作流：`.github/workflows/collect.yml`
 
-- 每天北京时间 09:00（UTC 01:00）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
+- 每天北京时间 07:37（UTC 23:37）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
 - `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`；采集前默认尝试连接 Cloudflare WARP（手动触发可用 `use_warp=false` 关闭），WARP 未生效时自动回退直连
 - `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → gzip 压缩 → 体积检查 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
 - `deploy` 任务将站点产物发布到 GitHub Pages（备用）
