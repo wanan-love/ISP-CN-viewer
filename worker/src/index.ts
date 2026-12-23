@@ -237,30 +237,33 @@ function matchEvents(user: UserRecord, events: ChangeEvent[]): ChangeEvent[] {
 }
 
 function buildDigest(events: ChangeEvent[], env: Env): { content: string; summary: string; url: string } {
-  const date = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  const lines: string[] = [`【资费观察】${date} 资费变动提醒`, ''];
+  const cstDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const date = `${cstDate.slice(5, 7)}月${cstDate.slice(8, 10)}日`;
+  const lines: string[] = [`资费更新 · ${date}`, ''];
   const groups = new Map<string, ChangeEvent[]>();
   for (const event of events.slice(0, 40)) {
-    const key = `${event.carrier}|${event.region}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(event);
+    const carrier = event.carrier || '其他';
+    if (!groups.has(carrier)) groups.set(carrier, []);
+    groups.get(carrier)!.push(event);
   }
-  for (const list of groups.values()) {
-    const first = list[0];
-    lines.push(`${first.carrierName} · ${first.regionName}`);
+  const order = ['cmcc', 'ctcc', 'cucc', 'cbn'];
+  for (const carrier of order) {
+    const list = groups.get(carrier);
+    if (!list?.length) continue;
+    lines.push(`${CARRIER_NAMES[carrier] || carrier} ${list.length} 项`, '');
     for (const event of list) {
       const sign = event.kind === 'add' ? '+' : event.kind === 'del' ? '−' : '·';
-      lines.push(`${sign} ${KIND_LABELS[event.kind] || event.kind}｜${event.name}${event.priceText ? `｜${event.priceText}` : ''}`);
+      lines.push(`${sign} ${event.name}${event.priceText ? ` · ${event.priceText}` : ''}`);
     }
     lines.push('');
   }
-  if (events.length > 40) lines.push(`…… 共 ${events.length} 条变动，请打开时间轴查看全部。`);
   const site = (env.PUBLIC_SITE_URL || '').replace(/\/$/, '');
-  lines.push(site ? `查看时间轴：${site}/timeline.html` : '请打开资费观察网站查看完整时间轴。');
-  const content = lines.join('\n');
+  if (events.length > 40) lines.push(`还有 ${events.length - 40} 条变动`, '');
+  lines.push(site ? `查看完整时间轴：${site}/timeline.html` : '请打开资费观察网站查看完整时间轴。');
+  const content = lines.join('\n').trim();
   return {
     content,
-    summary: `资费变动提醒：${events.length} 条更新`,
+    summary: `资费更新 · ${events.length} 条变动`,
     url: site ? `${site}/timeline.html` : '',
   };
 }
