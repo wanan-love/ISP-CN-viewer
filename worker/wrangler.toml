@@ -5,6 +5,11 @@ compatibility_date = "2025-09-01"
 # Custom domain route (the DNS record is managed in the acei.loc.cc zone)
 routes = [{ pattern = "isp-cn-api.acei.loc.cc/*", zone_name = "acei.loc.cc" }]
 
+# Cloudflare Cron Trigger: 23:37 UTC = 07:37 Beijing time daily.
+# The Worker dispatches the GitHub Actions workflow via workflow_dispatch.
+[triggers]
+crons = ["37 23 * * *"]
+
 
 # Create the namespace with:
 #   npx wrangler kv namespace create SUBS
@@ -16,8 +21,13 @@ id = "4f1bc3670f4f43eabab6a21814a99d67"
 [vars]
 SITE_ORIGIN = "https://isp-cn-view.acei.loc.cc"
 PUBLIC_SITE_URL = "https://isp-cn-view.acei.loc.cc"
+GITHUB_OWNER = "wanan-love"
+GITHUB_REPO = "ISP-CN-viewer"
+GITHUB_WORKFLOW = "collect.yml"
+GITHUB_REF = "main"
 
 # Secrets (set with `npx wrangler secret put ...`):
 #   WXPUSHER_APP_TOKEN
 #   ADMIN_SECRET
 #   WXPUSHER_CALLBACK_TOKEN   (optional; append ?token=... to the callback URL)
+#   GITHUB_DISPATCH_TOKEN     GitHub token with Actions write access (used by Cron Trigger)

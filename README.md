@@ -126,7 +126,7 @@ npm run build
 
 工作流：`.github/workflows/collect.yml`
 
-- 每天北京时间 07:37（UTC 23:37）自动运行；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
+- 每天北京时间 07:37（UTC 23:37）由 Cloudflare Worker Cron Trigger 调用 GitHub API `workflow_dispatch` 触发（GitHub 原生 `schedule` 已移除，避免反复延迟）；也支持手动 `workflow_dispatch`（可选单个运营商、限定省份、基线模式）
 - `collect` 矩阵任务分别采集 `cmcc / ctcc / cucc / cbn`，各自上传 `result-<carrier>.json`；采集前默认尝试连接 Cloudflare WARP（手动触发可用 `use_warp=false` 关闭），WARP 未生效时自动回退直连
 - `merge` 任务下载全部结果 → `build-from-files.mjs` 对比旧状态并写入静态数据 → gzip 压缩 → 体积检查 → 推送 WxPusher 订阅者 → 提交 `public/data` 到仓库 → 上传站点产物
 - `deploy` 任务将站点产物发布到 GitHub Pages（备用）
@@ -187,10 +187,11 @@ npx wrangler kv namespace create SUBS
 npx wrangler secret put WXPUSHER_APP_TOKEN     # WxPusher 应用 appToken（当前未配置）
 npx wrangler secret put ADMIN_SECRET           # 通知/统计 API 密钥（已配置）
 npx wrangler secret put WXPUSHER_CALLBACK_TOKEN # 可选：回调 URL 校验 token
+npx wrangler secret put GITHUB_DISPATCH_TOKEN   # Cron Trigger 调用 GitHub workflow_dispatch 用
 npx wrangler deploy
 ```
 
-`worker/wrangler.toml` 已包含 `isp-cn-api.acei.loc.cc/*` 路由和站点变量。
+`worker/wrangler.toml` 已包含 `isp-cn-api.acei.loc.cc/*` 路由、站点变量、GitHub 仓库配置，以及 `[triggers] crons = ["37 23 * * *"]`（UTC 23:37 = 北京时间 07:37）。Worker 的 `scheduled` 处理会调用 GitHub `workflow_dispatch`，需要配置 Secret `GITHUB_DISPATCH_TOKEN`（GitHub token，具备 Actions write 权限）。
 
 本地调试：复制 `worker/.dev.vars.example` 为 `worker/.dev.vars` 填入测试值，然后 `npm run worker:dev`。
 
@@ -204,7 +205,7 @@ Worker 路由：
 | GET | `/api/subscriptions/:token` | 查询扫码绑定状态（订阅页每 10 秒轮询） |
 | POST | `/api/wxpusher/callback` | WxPusher 回调：`action=app_subscribe`，将 `data.uid` 与 `data.extra` 绑定，写入 `user:<uid>` |
 | POST | `/api/notify` | 管理密钥调用：接收 `changes/latest` 的变动内容（构建产物为 `.json.gz`），按订阅范围匹配用户，按 uid 分组调用 WxPusher `send/message` 发送汇总 |
-| GET | `/api/admin/stats` | 管理密钥调用：用户数、订阅数、最近推送结果 |
+| GET | `/api/admin/stats` | 管理密钥调用：用户数、订阅数、最近推送与最近 Cron 派发结果 |
 
 订阅范围取值：
 

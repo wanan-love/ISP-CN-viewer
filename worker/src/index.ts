@@ -10,6 +10,7 @@
  *   SITE_ORIGIN             allowed CORS origin (e.g. https://tariff.example.com)
  *   PUBLIC_SITE_URL         public website URL used in messages
  *   WXPUSHER_CALLBACK_TOKEN optional ?token=... guard for the callback URL
+ *   GITHUB_DISPATCH_TOKEN   GitHub token used by the 07:37 CST Cron Trigger
  */
 
 export interface Env {
@@ -19,6 +20,11 @@ export interface Env {
   SITE_ORIGIN?: string;
   PUBLIC_SITE_URL?: string;
   WXPUSHER_CALLBACK_TOKEN?: string;
+  GITHUB_DISPATCH_TOKEN?: string;
+  GITHUB_OWNER?: string;
+  GITHUB_REPO?: string;
+  GITHUB_WORKFLOW?: string;
+  GITHUB_REF?: string;
 }
 
 interface Selection {
@@ -371,6 +377,41 @@ async function handleNotify(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, ...last, results: results.slice(0, 20) });
 }
 
+async function dispatchGithubWorkflow(env: Env): Promise<{ ok: true; owner: string; repo: string; workflow: string; ref: string }> {
+  if (!env.GITHUB_DISPATCH_TOKEN) throw new Error('Worker 未配置 GITHUB_DISPATCH_TOKEN');
+  const owner = env.GITHUB_OWNER || 'wanan-love';
+  const repo = env.GITHUB_REPO || 'ISP-CN-viewer';
+  const workflow = env.GITHUB_WORKFLOW || 'collect.yml';
+  const ref = env.GITHUB_REF || 'main';
+  const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'isp-cn-view-cron',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      ref,
+      inputs: { carrier: 'all', provinces: '', baseline: 'false', use_warp: 'true' },
+    }),
+  });
+  if (res.status !== 204) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`GitHub workflow_dispatch 失败: HTTP ${res.status}${text ? ` ${text.slice(0, 200)}` : ''}`);
+  }
+  return { ok: true, owner, repo, workflow, ref };
+}
+
+async function recordCronResult(env: Env, result: Record<string, unknown>): Promise<void> {
+  try {
+    await env.SUBS.put('cron:last', JSON.stringify({ at: new Date().toISOString(), ...result }));
+  } catch {
+    // KV 记录失败不影响定时派发本身
+  }
+}
+
 async function handleStats(request: Request, env: Env): Promise<Response> {
   if (!(await checkAdmin(request, env))) return json({ ok: false, error: 'unauthorized' }, 401);
   let users = 0;
@@ -387,7 +428,8 @@ async function handleStats(request: Request, env: Env): Promise<Response> {
     cursor = result.cursor;
   }
   const last = await env.SUBS.get('push:last', 'json');
-  return json({ ok: true, users, subscriptions: subs, lastPush: last });
+  const lastCron = await env.SUBS.get('cron:last', 'json');
+  return json({ ok: true, users, subscriptions: subs, lastPush: last, lastCron });
 }
 
 export default {
@@ -431,6 +473,19 @@ export default {
       return json({ ok: false, error: 'not found' }, 404);
     } catch (error) {
       return withCors(json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500), env);
+    }
+  },
+
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    try {
+      const result = await dispatchGithubWorkflow(env);
+      console.log('cron dispatch ok', JSON.stringify(result));
+      await recordCronResult(env, result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('cron dispatch failed', message);
+      await recordCronResult(env, { ok: false, error: message });
+      throw error;
     }
   },
 };
