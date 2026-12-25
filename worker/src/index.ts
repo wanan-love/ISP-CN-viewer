@@ -165,7 +165,7 @@ async function sendWxMessage(env: Env, uids: string[], content: string, summary:
       appToken: env.WXPUSHER_APP_TOKEN,
       content,
       summary,
-      contentType: 1,
+      contentType: 2,
       uids,
       url,
       verifyPayType: 0,
@@ -236,34 +236,77 @@ function matchEvents(user: UserRecord, events: ChangeEvent[]): ChangeEvent[] {
   return [...matched.values()];
 }
 
+function htmlEscape(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function cstNowText(): string {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
 function buildDigest(events: ChangeEvent[], env: Env): { content: string; summary: string; url: string } {
-  const cstDate = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  const date = `${cstDate.slice(5, 7)}月${cstDate.slice(8, 10)}日`;
-  const lines: string[] = [`资费更新 · ${date}`, ''];
-  const groups = new Map<string, ChangeEvent[]>();
+  const counts = {
+    add: events.filter((event) => event.kind === 'add').length,
+    del: events.filter((event) => event.kind === 'del').length,
+    edit: events.filter((event) => event.kind === 'edit').length,
+  };
+  const summary = `资费变动：上架 ${counts.add} · 下架 ${counts.del} · 修改 ${counts.edit}`.slice(0, 100);
+
+  const groups = new Map<string, { carrier: string; carrierName: string; region: string; regionName: string; events: ChangeEvent[] }>();
   for (const event of events.slice(0, 40)) {
-    const carrier = event.carrier || '其他';
-    if (!groups.has(carrier)) groups.set(carrier, []);
-    groups.get(carrier)!.push(event);
-  }
-  const order = ['cmcc', 'ctcc', 'cucc', 'cbn'];
-  for (const carrier of order) {
-    const list = groups.get(carrier);
-    if (!list?.length) continue;
-    lines.push(`${CARRIER_NAMES[carrier] || carrier} ${list.length} 项`, '');
-    for (const event of list) {
-      const sign = event.kind === 'add' ? '+' : event.kind === 'del' ? '−' : '·';
-      lines.push(`${sign} ${event.name}${event.priceText ? ` · ${event.priceText}` : ''}`);
+    const key = `${event.carrier}|${event.region}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        carrier: event.carrier,
+        carrierName: event.carrierName || CARRIER_NAMES[event.carrier] || event.carrier,
+        region: event.region,
+        regionName: event.regionName || '未知地区',
+        events: [],
+      });
     }
-    lines.push('');
+    groups.get(key)!.events.push(event);
   }
+
+  const html: string[] = [];
+  html.push('<div style="font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',sans-serif;color:#1d1d1f;line-height:1.65;max-width:640px">');
+  html.push(`<p style="margin:0 0 12px;color:#86868b;font-size:12px">${htmlEscape(cstNowText())} · 资费公示自动同步</p>`);
+  html.push(`<p style="margin:0 0 4px;font-size:16px;font-weight:600">本次推送 ${events.length} 项资费变动</p>`);
+
+  for (const group of groups.values()) {
+    html.push(`<h3 style="margin:18px 0 8px;font-size:15px;font-weight:600">${htmlEscape(group.carrierName)} · ${htmlEscape(group.regionName)} <span style="color:#86868b;font-weight:400">${group.events.length}</span></h3>`);
+    html.push('<ul style="margin:0;padding-left:18px">');
+    for (const event of group.events) {
+      const meta = event.kind === 'add'
+        ? { label: '新上架', color: '#1d9a4e', sign: '+' }
+        : event.kind === 'del'
+          ? { label: '已下架', color: '#c9342f', sign: '−' }
+          : { label: '信息修改', color: '#86868b', sign: '·' };
+      const price = event.priceText ? ` · ${htmlEscape(event.priceText)}` : '';
+      html.push(`<li style="margin:0 0 9px"><strong>${htmlEscape(event.name)}</strong><br><span style="color:${meta.color};font-size:12px">${meta.sign} ${meta.label}${price}</span></li>`);
+    }
+    html.push('</ul>');
+  }
+
   const site = (env.PUBLIC_SITE_URL || '').replace(/\/$/, '');
-  if (events.length > 40) lines.push(`还有 ${events.length - 40} 条变动`, '');
-  lines.push(site ? `查看完整时间轴：${site}/timeline.html` : '请打开资费观察网站查看完整时间轴。');
-  const content = lines.join('\n').trim();
+  if (events.length > 40) {
+    html.push(`<p style="margin:14px 0 0;color:#86868b;font-size:12px">仅展示最近 40 条，共 ${events.length} 条变动。</p>`);
+  }
+  html.push(site
+    ? `<p style="margin:20px 0 0"><a href="${htmlEscape(`${site}/timeline.html`)}" style="color:#0071e3;text-decoration:none">查看完整资费时间轴 ›</a></p>`
+    : '<p style="margin:20px 0 0;color:#0071e3">请打开资费观察网站查看完整时间轴。</p>');
+  html.push('<p style="margin:8px 0 0;color:#86868b;font-size:12px">每日 07:37 自动同步</p>');
+  html.push('</div>');
+
   return {
-    content,
-    summary: `资费更新 · ${events.length} 条变动`,
+    content: html.join(''),
+    summary,
     url: site ? `${site}/timeline.html` : '',
   };
 }
